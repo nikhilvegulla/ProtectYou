@@ -4,7 +4,7 @@ A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-f
 
 **Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
-> **Status: Solution scaffolding only.** The .NET solution and project structure are in place and build successfully. No business functionality, database schema, API endpoints or frontend exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+> **Status: Data access foundation in place.** The .NET solution builds, and the Dapper connection and transaction infrastructure (`ProtectYouDbContext` and Unit of Work) is set up and unit-tested, with a `/health` endpoint. No repositories, domain models, business features, database schema, business API endpoints or frontend exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
 ---
 
@@ -45,11 +45,13 @@ ProtectYou Insurance processes **motor and property claims across six markets**.
 | Layer | Technology | Status |
 |---|---|---|
 | Runtime / target framework | .NET 8 (`net8.0`) | In place |
-| Web API | ASP.NET Core Web API (controllers) | In place (no endpoints yet) |
+| Web API | ASP.NET Core Web API (controllers) | In place (only `/health` so far) |
 | API documentation | Swashbuckle.AspNetCore 6.6.2 (Swagger / OpenAPI) | In place |
-| Data access | Dapper 2.1.100 | Package installed, no repositories yet |
-| SQL Server driver | Microsoft.Data.SqlClient 7.1.2 | Package installed, no connection code yet |
-| Database | SQL Server LocalDB | Planned |
+| Data access | Dapper 2.1.100 | In place: `ProtectYouDbContext` and Unit of Work; no repositories yet |
+| SQL Server driver | Microsoft.Data.SqlClient 7.1.2 | In place: connection factory |
+| Configuration / DI / health checks | Microsoft.Extensions.Configuration.Abstractions 8.0.0, DependencyInjection.Abstractions 8.0.2, Diagnostics.HealthChecks.Abstractions 8.0.34 | In place (Infrastructure) |
+| Tests | xUnit 2.5.3, Microsoft.NET.Test.Sdk 17.8.0 | In place (unit tests, no database) |
+| Database | SQL Server (`localhost` by default, LocalDB in Development) | No schema yet |
 | Frontend | Angular 19 | Planned |
 
 ### Why ASP.NET Core
@@ -94,30 +96,33 @@ ProtectYou/
 │   └── skills/protectyou-engineering-standards/SKILL.md
 ├── docs/
 │   └── AI-WORKING-JOURNAL.md
-└── src/
-    ├── ProtectYou.API/
-    │   ├── Controllers/
-    │   ├── Middleware/
-    │   ├── Extensions/
-    │   └── Program.cs
-    ├── ProtectYou.Application/
-    │   ├── Interfaces/
-    │   ├── Services/
-    │   ├── DTOs/
-    │   └── Validators/
-    ├── ProtectYou.Core/
-    │   ├── Entities/
-    │   ├── Enums/
-    │   └── Constants/
-    └── ProtectYou.Infrastructure/
-        ├── Data/
-        ├── Repositories/
-        └── Extensions/
+├── src/
+│   ├── ProtectYou.API/
+│   │   ├── Controllers/
+│   │   ├── Middleware/
+│   │   ├── Extensions/            HealthCheckExtensions.cs
+│   │   └── Program.cs
+│   ├── ProtectYou.Application/
+│   │   ├── Interfaces/            IUnitOfWork
+│   │   ├── Services/
+│   │   ├── DTOs/
+│   │   └── Validators/
+│   ├── ProtectYou.Core/
+│   │   ├── Entities/
+│   │   ├── Enums/
+│   │   └── Constants/
+│   └── ProtectYou.Infrastructure/
+│       ├── Data/                  IDbConnectionFactory, SqlConnectionFactory, ProtectYouDbContext, DatabaseHealthCheck
+│       ├── Repositories/          (empty; repositories come in a later task)
+│       ├── UnitOfWork/            UnitOfWork
+│       └── Extensions/            ServiceCollectionExtensions (AddInfrastructure)
+└── tests/
+    └── ProtectYou.Infrastructure.Tests/
 ```
 
 The `ProtectYou/` folder at the root holds the original Visual Studio Web API template project. It is no longer part of the solution and can be deleted.
 
-Planned additions: `src/ProtectYou.Web/` (Angular 19, organised by feature under `core/`, `shared/` and `features/`) and a `tests/` folder.
+Planned addition: `src/ProtectYou.Web/` (Angular 19, organised by feature under `core/`, `shared/` and `features/`).
 
 ### Project dependencies
 
@@ -142,6 +147,38 @@ ProtectYou.API ──────────► ProtectYou.Application ──�
 | **ProtectYou.Application** | Use-case layer: service interfaces and implementations, DTOs, validators, application-level workflows. Defines repository interfaces that Infrastructure implements. |
 | **ProtectYou.Core** | Domain: entities, enums, domain constants and domain-level business rules (e.g. the claim status state machine). Has no project or infrastructure dependencies. |
 | **ProtectYou.Infrastructure** | SQL Server integration: connection factory, Dapper repository implementations and DI registration for data access. |
+| **ProtectYou.Infrastructure.Tests** | xUnit unit tests for `ProtectYouDbContext`, the Unit of Work and DI registration, using in-memory fake ADO.NET connections and transactions (no database). |
+
+### Data access
+
+| Piece | Location | Lifetime | Role |
+|---|---|---|---|
+| `IDbConnectionFactory` / `SqlConnectionFactory` | Infrastructure `Data/` | Singleton | Creates a **new, unopened** `SqlConnection` on every call. Holds only the connection string; never holds an open connection. |
+| `ProtectYouDbContext` | Infrastructure `Data/` | Scoped | Lightweight connection and transaction context (no change tracking). Owns the scope's single connection, created and opened on first use, and is the **only** place transactions are begun, committed and rolled back. Rejects nested transactions. Commit or rollback always ends the transaction, even on failure. Throws instead of reopening if the connection is lost during a transaction. Throws `ObjectDisposedException` after disposal. Disposes the transaction (an uncommitted one rolls back) and the connection at the end of the scope. |
+| Repositories (Planned) | Interfaces in Application, implementations in Infrastructure `Repositories/` | Scoped | Will hold all SQL. They are expected to take `ProtectYouDbContext` and use its connection and `Transaction` for every Dapper call. |
+| `IUnitOfWork` / `UnitOfWork` | Interface in Application, implementation in Infrastructure `UnitOfWork/` | Scoped | The Application layer's entry point for transactional work: `BeginTransactionAsync`, `CommitAsync`, `RollbackAsync` and `HasActiveTransaction`, delegating to `ProtectYouDbContext`. Throws `InvalidOperationException` when beginning twice, or when committing or rolling back with no active transaction. |
+| `DatabaseHealthCheck` | Infrastructure `Data/` | Per check | Opens its own connection and runs `SELECT 1;`. |
+
+Because future repositories and the Unit of Work will share the scoped `ProtectYouDbContext`, every repository call made while a transaction is active will run on the same connection and transaction, and repositories will never open their own connections. The health check deliberately uses its own short-lived connection from the factory, so it never interferes with a request's transaction.
+
+Intended usage pattern (no application service uses it yet):
+
+```csharp
+await unitOfWork.BeginTransactionAsync(cancellationToken);
+try
+{
+    // repository calls
+    await unitOfWork.CommitAsync(cancellationToken);
+}
+catch
+{
+    if (unitOfWork.HasActiveTransaction)
+    {
+        await unitOfWork.RollbackAsync(cancellationToken);
+    }
+    throw;
+}
+```
 
 ---
 
@@ -239,9 +276,23 @@ Other simplifications:
 
 ## API Documentation
 
-> **Placeholder.** No endpoints are implemented yet.
+> **Placeholder.** No business endpoints are implemented yet.
 
-Planned contract:
+### Implemented
+
+| Method | Path | Purpose | Responses |
+|---|---|---|---|
+| GET | `/health` | Database connectivity check (runs `SELECT 1;` with Dapper) | `200` when healthy, `503` when unhealthy |
+
+Example body:
+
+```json
+{ "status": "Healthy", "checks": [ { "name": "database", "status": "Healthy", "description": "Database connection succeeded." } ] }
+```
+
+When the check fails, the description is the fixed text `Database connection failed.`. The exception is not included in the response.
+
+### Planned contract
 
 - REST over JSON, versioned at `/api/v1`.
 - Candidate resources: `/claims`, `/claims/{id}`, `/claims/{id}/status`, `/claims/{id}/documents`. Endpoints for financial assessment, payments, history and repairer communication are still to be defined.
@@ -274,7 +325,7 @@ Planned conventions: `DECIMAL(18,2)` for money, `DATETIME2` for timestamps, `DAT
 
 ## Setup Instructions
 
-> **Placeholder.** Database and frontend steps will be added as they are implemented.
+> **Placeholder.** Schema creation and frontend steps will be added as they are implemented.
 
 What works today:
 
@@ -282,13 +333,26 @@ What works today:
 
 - Windows (LocalDB is Windows-only)
 - .NET SDK capable of targeting .NET 8 (verified with SDK 9.0.301)
-- SQL Server LocalDB (Planned, not yet used)
+- SQL Server: a default instance on `localhost`, or LocalDB (`MSSQLLocalDB`) for Development. Both use Windows authentication. A database named `ProtectYou` must exist; no tables are needed yet.
 - Node.js and Angular CLI (Planned, not yet used)
 
-### Build
+### Database connection
+
+The API reads `ConnectionStrings:DefaultConnection`:
+
+| Source | Value |
+|---|---|
+| `src/ProtectYou.API/appsettings.json` | `Server=localhost;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;` |
+| `src/ProtectYou.API/appsettings.Development.json` (overrides in Development) | `Server=(localdb)\MSSQLLocalDB;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;` |
+| Environment variable (overrides both) | `ConnectionStrings__DefaultConnection` |
+
+Both committed values use Windows authentication and contain no credentials. Any connection string that needs a password must go in an environment variable or user secrets, never in `appsettings*.json`. The API fails at startup with a clear message if the setting is missing.
+
+### Build and test
 
 ```powershell
 dotnet build ProtectYou.sln
+dotnet test ProtectYou.sln
 ```
 
 ### Run the API
@@ -297,15 +361,20 @@ dotnet build ProtectYou.sln
 dotnet run --project src/ProtectYou.API --launch-profile https
 ```
 
-Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). No endpoints exist yet, so the document is empty.
+Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`.
 
 ## Known Limitations
 
 > **Placeholder.** Will be expanded as implementation progresses.
 
-- No business functionality, endpoints, database schema or frontend yet.
-- No automated tests yet.
-- LocalDB-based setup will be Windows-only.
+- No business functionality, business endpoints, database schema or frontend yet.
+- No repositories or domain models (entities, enums, constants) yet; they will be added in a later task.
+- **Transaction handling has not run against a real SQL Server.** The unit tests use fake ADO.NET connections and transactions. Integration tests are needed once the schema and repositories exist.
+- The `/health` endpoint has been verified as healthy against LocalDB in Development. The failure response (`503`) has not yet been observed against an unreachable server.
+- The test project uses the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
+- Centralized exception handling middleware is not implemented yet.
+- No optimistic concurrency (`rowversion`) yet.
+- LocalDB-based setup is Windows-only.
 
 ## Assumptions
 

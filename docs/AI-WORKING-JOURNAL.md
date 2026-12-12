@@ -31,7 +31,7 @@ The brief is deliberately underspecified. Decomposition, service boundaries, dat
 5. **Build features as vertical slices** in priority order: caseload, then claim detail, then status transitions, then documents, then messaging. Each slice goes through repository, service, controller and UI.
 6. **Validate each slice** with a build and tests before moving on.
 
-Current position: step 2 is complete. Steps 3 onwards have not started.
+Current position: step 2 is complete, and the data access foundation (connection factory, repositories, Unit of Work, health check) is in place. Domain modelling (step 3) and the schema (step 4) have not started.
 
 ## 3. Initial Technology Decisions
 
@@ -53,6 +53,7 @@ Current position: step 2 is complete. Steps 3 onwards have not started.
 - **No CQRS, MediatR or AutoMapper.** These were explicitly excluded to keep the setup minimal.
 - **Projects live under `src/`**, with the solution file at the repository root.
 - **Multi-market:** single schema with a `MarketId` discriminator rather than schema-per-market (planned).
+- **Data access via a scoped `ProtectYouDbContext`** (introduced as `DbSession`, renamed and refactored on 2026-12-12): one connection and at most one transaction per request scope, shared by all repositories and the Unit of Work. Transaction logic (begin, commit, rollback) lives only in the context. `UnitOfWork` is the Application-facing interface that delegates to it. The connection factory is a singleton that only creates new, unopened connections. There is no `SaveChanges()`-style API, because Dapper does no change tracking.
 
 ---
 
@@ -130,6 +131,103 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 - Added a "Review workflow" section to `.cursor/rules/engineering-standards.mdc` with both instructions, so they apply in future sessions.
 - Left all changes uncommitted for review.
 
+**Outcome:** accepted. The user reviewed and committed the changes (`34474e4`).
+
+### 2026-12-12 — SQL Server, Dapper, Repository and Unit of Work setup
+
+**Prompt (summary):** Configure SQL Server connectivity with Dapper. Store `Server=localhost;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;` in `appsettings.json` and support environment-specific overrides. Add `IDbConnectionFactory`, repository interfaces and implementations, and `IUnitOfWork`/`UnitOfWork` with async begin, commit and rollback that share one connection and transaction. Register everything via `AddInfrastructure(configuration)`, add a `SELECT 1;` connectivity endpoint, and demonstrate a claim update plus history insert in one transaction. Do not implement full CRUD.
+
+**What the AI found before coding:**
+
+- There is no SQL Server Database Engine service on this machine; `sqlcmd -S localhost` failed. LocalDB (`MSSQLLocalDB`, SQL Server 2019 Express) works and already has an empty `ProtectYou` database.
+- The standards say "never commit connection strings", but the requested string uses Windows authentication and contains no credentials.
+
+**Human decisions (asked via a multiple-choice question):**
+
+1. Connection string: keep the `localhost` string in `appsettings.json` as requested, and override it with LocalDB in `appsettings.Development.json`.
+2. Database use: **don't touch any database**; build and run tests without a database. The AI's recommendation, a throwaway integration-test database, was declined.
+
+**What the AI did:**
+
+- **Core:**
+  - `ClaimStatus` enum, with the eight statuses from the standards.
+  - Minimal `ClaimHistory` entity, with the fields listed in the standards.
+  - `ClaimHistoryActions.StatusChanged` constant.
+- **Application:** `IUnitOfWork`, `IClaimRepository` (`GetStatusAsync`, `UpdateStatusAsync`) and `IClaimHistoryRepository` (`AddAsync`).
+- **Infrastructure:**
+  - `IDbConnectionFactory` and `SqlConnectionFactory`, registered as a singleton. They create a new, unopened connection per call.
+  - A scoped `DbSession` holding the request's connection and transaction.
+  - `ClaimRepository` and `ClaimHistoryRepository`, using async Dapper, `CommandDefinition` with the session transaction, `DynamicParameters`, explicit columns, and `DbType.DateTime2` for timestamps.
+  - `UnitOfWork`, which throws on begin-while-active and on commit or rollback without an active transaction, and always disposes and clears the transaction.
+  - `DatabaseHealthCheck`, which runs `SELECT 1;` on its own connection and returns a fixed failure description.
+  - `AddInfrastructure(configuration)`, which fails fast if `ConnectionStrings:DefaultConnection` is missing.
+- **API:** `AddApplicationHealthChecks()` and `MapApplicationHealthChecks()`, which serve `GET /health` with a JSON body (200 or 503). Also updated `Program.cs`, both appsettings files and the `.http` file.
+- **Packages (Infrastructure):**
+  - Microsoft.Extensions.Configuration.Abstractions 8.0.0, needed for `AddInfrastructure(IConfiguration)`.
+  - Microsoft.Extensions.DependencyInjection.Abstractions 8.0.2, needed for `IServiceCollection` (same version SqlClient already brings in).
+  - Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions 8.0.34, needed for `IHealthCheck`.
+  - No EF Core, MediatR or other frameworks.
+- **Tests:** new `tests/ProtectYou.Infrastructure.Tests` project (xUnit, template versions; `coverlet.collector` removed; Microsoft.Extensions.DependencyInjection 8.0.1 and Configuration 8.0.0 added for registration tests). Fake ADO.NET objects record the SQL text, parameters, connection and transaction of every command Dapper executes.
+- **Demonstration:** the update-claim-then-insert-history transaction is demonstrated in the unit tests (`UpdateStatusWithHistoryAsync`) rather than in an application service. A service would have needed the status transition rules, which is the claim status feature itself and was explicitly out of scope.
+
+**Assumptions made (minor, documented in the README):** `int` claim IDs; status stored as its text name; provisional table and column names (`dbo.Claims.ClaimId`, `dbo.Claims.Status`, `dbo.ClaimHistory.*`); UTC timestamps.
+
+**Outcome:** pending user review (uncommitted). Refactored by the next entry before review.
+
+### 2026-12-12 — Refactor into a DbContext-style `ProtectYouDbContext`
+
+**Prompt (summary):** Replace the connection and transaction handling with a lightweight `ProtectYouDbContext` in `Infrastructure/Data/`. It should own one lazily opened connection per scope and the transaction lifecycle, implement `IDisposable` and `IAsyncDisposable`, prevent use after disposal, and handle connection states safely. Refactor `UnitOfWork` to use it without duplicating logic, keep the connection factory, and register both as scoped. **Do not create or expand repositories**; only make compatibility changes. Explain the plan before editing.
+
+**Plan given to the user before editing:** rename `DbSession` to `ProtectYouDbContext` and move transaction logic into it from `UnitOfWork`. Make `UnitOfWork` delegate. Leave `IUnitOfWork`, the connection factory and the health check unchanged. Change repositories only in their constructor type.
+
+**What the AI did:**
+
+- **Created `ProtectYouDbContext`** (replacing `DbSession.cs`):
+  - Lazy connection.
+  - `BeginTransactionAsync`, `CommitTransactionAsync`, `RollbackTransactionAsync`, plus `HasActiveTransaction` and a read-only `Transaction` (previously publicly gettable, internally settable).
+  - Nested transactions rejected.
+  - Commit or rollback always ends and disposes the transaction, even on failure.
+  - `ObjectDisposedException` on every operation after disposal.
+- **Behaviour change (safety fix):** previously, if the connection broke during a transaction, the session closed and reopened it, so later commands would run outside the transaction. The context now throws `InvalidOperationException` in that case. With no transaction active, it still reopens.
+- **`UnitOfWork`** now holds only the context and the repositories, and delegates the transaction methods. `IUnitOfWork` is unchanged.
+- **Repositories:** compatibility-only change in `ClaimRepository` and `ClaimHistoryRepository`. The constructor parameter changed from `DbSession` to `ProtectYouDbContext` and the field was renamed from `_session` to `_dbContext`. SQL and methods are unchanged.
+- **DI:** `AddScoped<ProtectYouDbContext>()` replaces `AddScoped<DbSession>()`. Other registrations are unchanged.
+- **Tests:**
+  - New `ProtectYouDbContextTests` (16 tests).
+  - `UnitOfWorkTests` updated for the new type; its disposal test moved to the context tests.
+  - Registration tests updated, plus a new scope-level test.
+  - The fakes gained `FailOnCommit` and `SimulateConnectionLoss()`.
+
+**Design trade-offs noted:**
+
+- `UnitOfWork` is now a thin delegating class. It is kept because Application cannot reference Infrastructure, so it is the only way application services can control transactions, and it groups the repositories.
+- Repositories can technically call `BeginTransactionAsync` on the context directly. By convention only the Unit of Work does; no extra interface was added to enforce this.
+
+**Outcome:** pending user review (uncommitted).
+
+### 2026-12-12 — Repositories and models removed
+
+**Prompt:** "remove the repositories and other added models, interfaces".
+
+**Interpretation:** remove the repositories, their interfaces, and the Core models that existed only for them. Keep `IUnitOfWork` and the infrastructure that earlier tasks explicitly required (`ProtectYouDbContext`, the connection factory and the health check).
+
+**What the AI did:**
+
+- **Deleted:**
+  - Repositories: `ClaimRepository`, `ClaimHistoryRepository`.
+  - Interfaces: `IClaimRepository`, `IClaimHistoryRepository`.
+  - Core models: `ClaimHistory` entity, `ClaimStatus` enum, `ClaimHistoryActions` constants.
+- Restored `.gitkeep` in the now-empty `Repositories`, `Entities`, `Enums` and `Constants` folders.
+- `IUnitOfWork` and `UnitOfWork` no longer expose `Claims` or `ClaimHistory`; they keep only the transaction members. `UnitOfWork` now takes only `ProtectYouDbContext`.
+- `AddInfrastructure` no longer registers repositories.
+- **Tests:**
+  - Removed the repository tests and the claim-update-with-history transaction demonstration, since they depended on the deleted repositories.
+  - Trimmed the fakes to connections and transactions only (removed the command, parameter and recording fakes).
+  - Updated the registration tests.
+- The README no longer lists the provisional `dbo.Claims` and `dbo.ClaimHistory` columns, or the `int` ID, text status and UTC assumptions, because nothing in the code depends on them now.
+
+**Consequence:** there is no longer any proof that Dapper commands pick up the context's transaction. That needs re-testing when repositories are added.
+
 **Outcome:** pending user review (uncommitted).
 
 ---
@@ -150,7 +248,12 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 
 ### Suggestions rejected by the user
 
-None recorded yet.
+- **Throwaway integration-test database (2026-12-12):** the AI recommended that integration tests create a temporary database with minimal `Claims` and `ClaimHistory` tables, to prove commit and rollback against real SQL Server. The user chose not to touch any database. As a result, commit and rollback were verified with fake ADO.NET objects only.
+- **Further runtime checks (2026-12-12):** the user skipped three proposed steps. The first was calling `/health` with the default `localhost` configuration to observe the failure response. The second was stopping the API process the AI had started. The third was upgrading the test project's packages to fix a vulnerability advisory (see section 7).
+
+### Mistakes made by the AI
+
+- **Unintended database query (2026-12-12):** when restarting the API to test `/health` against `localhost`, the AI stopped only the PowerShell wrapper of the earlier Development instance, so the `dotnet` process kept port 5299. The new instance failed to bind, and the `/health` call was answered by the Development instance. That instance ran `SELECT 1;` against LocalDB, contrary to the user's "don't touch any database" choice. The query was read-only and created or changed nothing. The AI first misread the Healthy response as a server on `localhost`, then found the cause from the startup log ("address already in use"). Lesson: confirm which process owns the port, and stop the actual `dotnet` process, before reusing a port.
 
 ---
 
@@ -165,13 +268,76 @@ None recorded yet.
 | Vulnerable packages | `dotnet list package --vulnerable --include-transitive` | No vulnerable packages reported for any project |
 | Build after solution move | `dotnet build ProtectYou.sln` (from repository root) | Succeeded, 0 warnings, 0 errors |
 
+### 2026-12-12 — SQL Server, Dapper, Repository and Unit of Work
+
+| Check | Command / method | Result |
+|---|---|---|
+| Build (before tests were added) | `dotnet build ProtectYou.sln` | Succeeded, 0 warnings, 0 errors |
+| Build (with tests) | `dotnet build ProtectYou.sln` | Succeeded, 0 warnings, 0 errors |
+| Unit tests | `dotnet test ProtectYou.sln` | **18 passed**, 0 failed, 0 skipped |
+| DI validation at startup | Ran the API DLL in Development (`ValidateOnBuild` and `ValidateScopes` are on in Development) and fetched `/swagger/v1/swagger.json` | Started; Swagger returned 200 |
+| `/health` | `GET /health`, served by the Development instance (LocalDB) | 200: `{"status":"Healthy","checks":[{"name":"database","status":"Healthy","description":"Database connection succeeded."}]}`. Not intended; see "Mistakes made by the AI" |
+| `/health` failure path | Planned against the default `localhost` configuration | **Not run** (skipped by the user) |
+| Vulnerable packages | `dotnet list package --vulnerable --include-transitive` | API, Application, Core, Infrastructure: none. **Infrastructure.Tests: two High advisories** in transitive `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, pulled in by the xUnit 2.5.3 template packages. An upgrade to xUnit 2.9.3 and current 3.x runner / 17.x Test SDK was proposed but **not run** (skipped by the user). Test-only; not shipped with the API. |
+
+Environment note: `dotnet run` failed with "Access is denied" when starting the generated `ProtectYou.API.exe`, so the API was run as `dotnet bin\Debug\net8.0\ProtectYou.API.dll`. This looks like a local policy restriction on the app host executable; it was not investigated further.
+
+### 2026-12-12 — `ProtectYouDbContext` refactor
+
+| Check | Command / method | Result |
+|---|---|---|
+| Solution build | `dotnet build ProtectYou.sln` | **Failed for an environmental reason, not compilation:** MSB3027 could not copy `ProtectYou.Infrastructure.dll` into `src/ProtectYou.API/bin`, because the API instance started in the previous task (`dotnet bin\Debug\net8.0\ProtectYou.API.dll --urls http://localhost:5299`, PID 44432) still had the file open. All other projects built. |
+| API compilation | `dotnet build src/ProtectYou.API/ProtectYou.API.csproj -o <temp folder>` | Succeeded, 0 warnings, 0 errors |
+| Unit tests | `dotnet test ProtectYou.sln --no-build` | **34 passed**, 0 failed, 0 skipped |
+| Leftover references | `rg "DbSession\|_session" src tests` | None |
+
+The locked-file failure will clear once that API process is stopped. The AI did not stop it, because the user had skipped that step earlier.
+
+### 2026-12-12 — Repositories and models removed
+
+| Check | Command / method | Result |
+|---|---|---|
+| Leftover references | `rg` for the removed type names and `ProtectYou.Core.` usings in `src` and `tests` | None |
+| Solution build | `dotnet build ProtectYou.sln` | Same environmental failure (MSB3027/MSB3021): the API's `bin` DLLs are locked by the still-running API process (PID 44432). All 30 warnings are file-copy retries from that lock. |
+| API compilation | `dotnet build src/ProtectYou.API/ProtectYou.API.csproj -o <temp folder>` | Succeeded, 0 warnings, 0 errors |
+| Unit tests | `dotnet test ProtectYou.sln --no-build` | **30 passed**, 0 failed, 0 skipped |
+
 ### Automated tests
 
-None yet. No test projects exist.
+`tests/ProtectYou.Infrastructure.Tests`. There were 18 tests on the first run (2026-12-12) and 34 after the `ProtectYouDbContext` refactor. After the repositories were removed there are **30**, all passing. The repository tests and the transaction demonstration listed under "Tests from the first run" were removed with the repositories. Current coverage:
+
+- **`ProtectYouDbContext`:**
+  - No connection created at construction.
+  - Opens on first use and reuses one connection.
+  - Reopens after a connection loss when no transaction is active, but throws when a transaction is active.
+  - Begin uses the scope's connection; nested begin throws and keeps the existing transaction.
+  - Commit and rollback end the transaction; a failed commit rethrows and leaves no active transaction.
+  - Commit or rollback without a transaction throws; a new transaction can start after a commit.
+  - Async and sync disposal release the transaction and connection; disposal is idempotent; every operation throws `ObjectDisposedException` after disposal.
+- **DI scope test:** a transaction begun through the resolved `IUnitOfWork` is visible on the scope's `ProtectYouDbContext`. Disposing the scope disposes the uncommitted transaction (without committing) and the connection.
+
+Tests from the first run:
+
+- **Unit of Work:**
+  - Begin opens one connection and starts a transaction.
+  - Commit and rollback complete, dispose and clear the transaction.
+  - Begin-while-active, commit or rollback with no transaction, and commit-after-commit all throw.
+- **Transaction demonstration:** update claim, then insert history. On success, both commands run on the same connection and the same transaction, and it commits. When the history insert fails, both ran in that transaction and it rolls back without committing.
+- **Repositories outside a transaction:** reuse the scope's single connection, with no transaction.
+- **`GetStatusAsync`:** returns `null` for a missing claim.
+- **Disposal:** disposing the session disposes an uncommitted transaction and the connection.
+- **DI registration** (`ValidateScopes` and `ValidateOnBuild`):
+  - All services resolve.
+  - The Unit of Work exposes the same repository instances the scope resolves.
+  - One `DbSession` per scope, different across scopes.
+  - A missing or blank connection string throws.
+- **`SqlConnectionFactory`:** returns a new, closed `SqlConnection` on each call.
+
+Not covered: the SQL itself against a real SQL Server schema (no tables exist, and the user chose not to touch a database).
 
 ### Manual testing
 
-None yet. No functionality has been implemented.
+See the runtime checks in the table above. No business functionality exists yet.
 
 ---
 
