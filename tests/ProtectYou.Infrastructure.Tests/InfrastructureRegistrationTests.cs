@@ -1,4 +1,5 @@
 using System.Data;
+using AutoMapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,10 +32,11 @@ public sealed class InfrastructureRegistrationTests
         Assert.IsType<ClaimHistoryRepository>(scope.ServiceProvider.GetRequiredService<IClaimHistoryRepository>());
         Assert.IsType<ClaimPaymentRepository>(scope.ServiceProvider.GetRequiredService<IClaimPaymentRepository>());
         Assert.IsType<DocumentRepository>(scope.ServiceProvider.GetRequiredService<IDocumentRepository>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IMapper>());
     }
 
     [Fact]
-    public void AddInfrastructure_RegistersEachServiceExactlyOnceAsScoped()
+    public void AddInfrastructure_RegistersEachServiceExactlyOnceWithItsLifetime()
     {
         IConfiguration configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -54,13 +56,17 @@ public sealed class InfrastructureRegistrationTests
             typeof(IClaimRepository),
             typeof(IClaimHistoryRepository),
             typeof(IClaimPaymentRepository),
-            typeof(IDocumentRepository)
+            typeof(IDocumentRepository),
+            typeof(IMapper)
         ];
 
         foreach (Type serviceType in scopedServices)
         {
             ServiceDescriptor descriptor = Assert.Single(services, d => d.ServiceType == serviceType);
-            Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
+            ServiceLifetime expected = serviceType == typeof(IMapper)
+                ? ServiceLifetime.Singleton
+                : ServiceLifetime.Scoped;
+            Assert.Equal(expected, descriptor.Lifetime);
         }
 
         Assert.Equal(

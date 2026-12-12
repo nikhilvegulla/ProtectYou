@@ -16,12 +16,12 @@ public sealed class UnitOfWorkTests : IAsyncLifetime
         _dbContext = new ProtectYouDbContext(_connectionFactory);
         _unitOfWork = new UnitOfWork.UnitOfWork(
             _dbContext,
-            new UserRepository(_dbContext),
-            new PolicyRepository(_dbContext),
-            new ClaimRepository(_dbContext),
-            new ClaimHistoryRepository(_dbContext),
-            new ClaimPaymentRepository(_dbContext),
-            new DocumentRepository(_dbContext));
+            new UserRepository(_dbContext, TestMappers.Mapper),
+            new PolicyRepository(_dbContext, TestMappers.Mapper),
+            new ClaimRepository(_dbContext, TestMappers.Mapper),
+            new ClaimHistoryRepository(_dbContext, TestMappers.Mapper),
+            new ClaimPaymentRepository(_dbContext, TestMappers.Mapper),
+            new DocumentRepository(_dbContext, TestMappers.Mapper));
     }
 
     public Task InitializeAsync() => Task.CompletedTask;

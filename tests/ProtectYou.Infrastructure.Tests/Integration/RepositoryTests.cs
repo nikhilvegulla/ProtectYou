@@ -26,7 +26,7 @@ public sealed class RepositoryTests : IAsyncLifetime
     public async Task UserRepository_MapsAllColumnsAndFiltersByType()
     {
         Guid adjusterId = await _database.InsertUserAsync(UserType.Adjuster);
-        var repository = new UserRepository(_dbContext);
+        var repository = new UserRepository(_dbContext, TestMappers.Mapper);
 
         User? byId = await repository.GetByIdAsync(adjusterId);
 
@@ -52,7 +52,7 @@ public sealed class RepositoryTests : IAsyncLifetime
     {
         Guid userId = await _database.InsertUserAsync(UserType.Claimant);
         Guid policyId = await _database.InsertPolicyAsync(userId, coverageAmount: 12_345.67m);
-        var repository = new PolicyRepository(_dbContext);
+        var repository = new PolicyRepository(_dbContext, TestMappers.Mapper);
 
         Policy? policy = await repository.GetByIdAsync(policyId);
 
@@ -76,7 +76,7 @@ public sealed class RepositoryTests : IAsyncLifetime
     public async Task ClaimRepository_CreateThenRead_RoundTripsEveryColumn()
     {
         ClaimParties parties = await ClaimParties.CreateAsync(_database);
-        var repository = new ClaimRepository(_dbContext);
+        var repository = new ClaimRepository(_dbContext, TestMappers.Mapper);
         Claim claim = parties.NewClaim();
         DateTime beforeInsert = DateTime.UtcNow.AddSeconds(-5);
 
@@ -113,7 +113,7 @@ public sealed class RepositoryTests : IAsyncLifetime
     public async Task ClaimRepository_Lookups_FindByNumberAdjusterAndStatus()
     {
         ClaimParties parties = await ClaimParties.CreateAsync(_database);
-        var repository = new ClaimRepository(_dbContext);
+        var repository = new ClaimRepository(_dbContext, TestMappers.Mapper);
         Claim older = parties.NewClaim();
         Claim newer = parties.NewClaim();
         await repository.CreateAsync(older);
@@ -143,7 +143,7 @@ public sealed class RepositoryTests : IAsyncLifetime
     public async Task ClaimRepository_Update_PersistsMutableFieldsAndRefreshesRowVersion()
     {
         ClaimParties parties = await ClaimParties.CreateAsync(_database);
-        var repository = new ClaimRepository(_dbContext);
+        var repository = new ClaimRepository(_dbContext, TestMappers.Mapper);
         Claim claim = parties.NewClaim();
         await repository.CreateAsync(claim);
         byte[] originalRowVersion = claim.RowVersion;
@@ -175,7 +175,7 @@ public sealed class RepositoryTests : IAsyncLifetime
     public async Task ClaimRepository_Update_WithStaleRowVersionOrMissingClaim_ReturnsFalse()
     {
         ClaimParties parties = await ClaimParties.CreateAsync(_database);
-        var repository = new ClaimRepository(_dbContext);
+        var repository = new ClaimRepository(_dbContext, TestMappers.Mapper);
         Claim claim = parties.NewClaim();
         await repository.CreateAsync(claim);
 
@@ -198,8 +198,8 @@ public sealed class RepositoryTests : IAsyncLifetime
     {
         ClaimParties parties = await ClaimParties.CreateAsync(_database);
         Claim claim = parties.NewClaim();
-        await new ClaimRepository(_dbContext).CreateAsync(claim);
-        var repository = new ClaimHistoryRepository(_dbContext);
+        await new ClaimRepository(_dbContext, TestMappers.Mapper).CreateAsync(claim);
+        var repository = new ClaimHistoryRepository(_dbContext, TestMappers.Mapper);
 
         ClaimHistory first = parties.NewStatusHistory(claim.ClaimId, ClaimStatus.Submitted, ClaimStatus.UnderReview);
         ClaimHistory second = new()
@@ -242,8 +242,8 @@ public sealed class RepositoryTests : IAsyncLifetime
     {
         ClaimParties parties = await ClaimParties.CreateAsync(_database);
         Claim claim = parties.NewClaim();
-        await new ClaimRepository(_dbContext).CreateAsync(claim);
-        var repository = new ClaimPaymentRepository(_dbContext);
+        await new ClaimRepository(_dbContext, TestMappers.Mapper).CreateAsync(claim);
+        var repository = new ClaimPaymentRepository(_dbContext, TestMappers.Mapper);
 
         Assert.Equal(0m, await repository.GetCompletedAmountByClaimIdAsync(claim.ClaimId));
 
@@ -293,8 +293,8 @@ public sealed class RepositoryTests : IAsyncLifetime
     {
         ClaimParties parties = await ClaimParties.CreateAsync(_database);
         Claim claim = parties.NewClaim();
-        await new ClaimRepository(_dbContext).CreateAsync(claim);
-        var repository = new DocumentRepository(_dbContext);
+        await new ClaimRepository(_dbContext, TestMappers.Mapper).CreateAsync(claim);
+        var repository = new DocumentRepository(_dbContext, TestMappers.Mapper);
         Document document = parties.NewDocument(claim.ClaimId);
 
         await repository.CreateAsync(document);

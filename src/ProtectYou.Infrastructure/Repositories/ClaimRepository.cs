@@ -1,93 +1,54 @@
-using System.Data.Common;
-using Dapper;
+using AutoMapper;
 using ProtectYou.Application.Interfaces.Repositories;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
 using ProtectYou.Infrastructure.Data;
+using ProtectYou.Infrastructure.Models;
+using ProtectYou.Infrastructure.Queries;
 
 namespace ProtectYou.Infrastructure.Repositories;
 
 public sealed class ClaimRepository : IClaimRepository
 {
-    private const string SelectClaim = """
-        SELECT ClaimId, ClaimNumber, ClaimedBy, Status, ClaimedAmount, PolicyId, IncidentDate, Description,
-               CreatedOn, AdjusterId, EstimatedLiability, UpdatedOn, ApprovedAmount, RepairerEstimateAmount, RowVersion
-        FROM dbo.Claim
-        """;
-
-    private const string InsertClaim = """
-        INSERT INTO dbo.Claim
-            (ClaimId, ClaimNumber, ClaimedBy, Status, ClaimedAmount, PolicyId, IncidentDate, Description,
-             CreatedOn, AdjusterId, EstimatedLiability, ApprovedAmount, RepairerEstimateAmount)
-        OUTPUT INSERTED.CreatedOn, INSERTED.RowVersion
-        VALUES
-            (@ClaimId, @ClaimNumber, @ClaimedBy, @Status, @ClaimedAmount, @PolicyId, @IncidentDate, @Description,
-             SYSUTCDATETIME(), @AdjusterId, @EstimatedLiability, @ApprovedAmount, @RepairerEstimateAmount);
-        """;
-
-    private const string UpdateClaim = """
-        UPDATE dbo.Claim
-        SET Status = @Status,
-            AdjusterId = @AdjusterId,
-            EstimatedLiability = @EstimatedLiability,
-            ApprovedAmount = @ApprovedAmount,
-            RepairerEstimateAmount = @RepairerEstimateAmount,
-            Description = @Description,
-            UpdatedOn = SYSUTCDATETIME()
-        OUTPUT INSERTED.UpdatedOn, INSERTED.RowVersion
-        WHERE ClaimId = @ClaimId
-          AND RowVersion = @RowVersion;
-        """;
-
     private readonly ProtectYouDbContext _dbContext;
+    private readonly IMapper _mapper;
 
-    public ClaimRepository(ProtectYouDbContext dbContext)
+    public ClaimRepository(ProtectYouDbContext dbContext, IMapper mapper)
     {
         _dbContext = dbContext;
+        _mapper = mapper;
     }
 
     public async Task<Claim?> GetByIdAsync(Guid claimId, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
+        DbClaim? row = await _dbContext.QuerySingleOrDefaultAsync<DbClaim>(
+            ClaimQueries.GetById, new { ClaimId = claimId }, cancellationToken);
 
-        return await connection.QuerySingleOrDefaultAsync<Claim>(_dbContext.CreateCommand(
-            $"{SelectClaim} WHERE ClaimId = @ClaimId;",
-            new { ClaimId = claimId },
-            cancellationToken));
+        return row is null ? null : _mapper.Map<Claim>(row);
     }
 
     public async Task<Claim?> GetByClaimNumberAsync(string claimNumber, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
+        DbClaim? row = await _dbContext.QuerySingleOrDefaultAsync<DbClaim>(
+            ClaimQueries.GetByClaimNumber, new { ClaimNumber = claimNumber }, cancellationToken);
 
-        return await connection.QuerySingleOrDefaultAsync<Claim>(_dbContext.CreateCommand(
-            $"{SelectClaim} WHERE ClaimNumber = @ClaimNumber;",
-            new { ClaimNumber = claimNumber },
-            cancellationToken));
+        return row is null ? null : _mapper.Map<Claim>(row);
     }
 
     public async Task<IReadOnlyList<Claim>> GetClaimsByAdjusterAsync(Guid adjusterId, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
+        IReadOnlyList<DbClaim> rows = await _dbContext.QueryAsync<DbClaim>(
+            ClaimQueries.GetByAdjuster, new { AdjusterId = adjusterId }, cancellationToken);
 
-        IEnumerable<Claim> claims = await connection.QueryAsync<Claim>(_dbContext.CreateCommand(
-            $"{SelectClaim} WHERE AdjusterId = @AdjusterId ORDER BY CreatedOn DESC, ClaimNumber;",
-            new { AdjusterId = adjusterId },
-            cancellationToken));
-
-        return claims.AsList();
+        return _mapper.Map<List<Claim>>(rows);
     }
 
     public async Task<IReadOnlyList<Claim>> GetClaimsByStatusAsync(ClaimStatus status, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
+        IReadOnlyList<DbClaim> rows = await _dbContext.QueryAsync<DbClaim>(
+            ClaimQueries.GetByStatus, new { Status = (short)status }, cancellationToken);
 
-        IEnumerable<Claim> claims = await connection.QueryAsync<Claim>(_dbContext.CreateCommand(
-            $"{SelectClaim} WHERE Status = @Status ORDER BY CreatedOn DESC, ClaimNumber;",
-            new { Status = status },
-            cancellationToken));
-
-        return claims.AsList();
+        return _mapper.Map<List<Claim>>(rows);
     }
 
     public async Task CreateAsync(Claim claim, CancellationToken cancellationToken = default)
@@ -97,10 +58,9 @@ public sealed class ClaimRepository : IClaimRepository
             claim.ClaimId = Guid.NewGuid();
         }
 
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
-
-        InsertedClaim inserted = await connection.QuerySingleAsync<InsertedClaim>(
-            _dbContext.CreateCommand(InsertClaim, claim, cancellationToken));
+        DbClaim parameters = _mapper.Map<DbClaim>(claim);
+        InsertedClaim inserted = await _dbContext.QuerySingleAsync<InsertedClaim>(
+            ClaimQueries.Insert, parameters, cancellationToken);
 
         claim.CreatedOn = inserted.CreatedOn;
         claim.RowVersion = inserted.RowVersion;
@@ -108,10 +68,9 @@ public sealed class ClaimRepository : IClaimRepository
 
     public async Task<bool> UpdateAsync(Claim claim, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
-
-        UpdatedClaim? updated = await connection.QuerySingleOrDefaultAsync<UpdatedClaim>(
-            _dbContext.CreateCommand(UpdateClaim, claim, cancellationToken));
+        DbClaim parameters = _mapper.Map<DbClaim>(claim);
+        UpdatedClaim? updated = await _dbContext.QuerySingleOrDefaultAsync<UpdatedClaim>(
+            ClaimQueries.Update, parameters, cancellationToken);
 
         if (updated is null)
         {

@@ -6,9 +6,10 @@ namespace ProtectYou.Infrastructure.Data;
 
 /// <summary>
 /// Lightweight database context for one DI scope: owns a single lazily opened connection and
-/// at most one transaction. Repositories read <see cref="GetOpenConnectionAsync"/> and
-/// <see cref="Transaction"/> from the scope's instance, so their commands always run on the
-/// active transaction. There is no change tracking; every write is an explicit Dapper command.
+/// at most one transaction. Repositories run SQL through its Dapper wrappers
+/// (<see cref="QueryAsync{T}"/>, <see cref="ExecuteAsync"/>, ...), so their commands always use the
+/// scope's connection and active transaction. There is no change tracking; every write is an
+/// explicit Dapper command.
 /// </summary>
 public sealed class ProtectYouDbContext : IDisposable, IAsyncDisposable
 {
@@ -59,15 +60,55 @@ public sealed class ProtectYouDbContext : IDisposable, IAsyncDisposable
         return _connection;
     }
 
-    /// <summary>
-    /// Builds a Dapper command bound to the active transaction (if any). Repositories must use this
-    /// for every command so their work joins the current unit of work.
-    /// </summary>
-    public CommandDefinition CreateCommand(
+    // Dapper wrappers. Each runs on the scope's connection and the active transaction (if any),
+    // so repositories never handle connections or transactions themselves.
+
+    public async Task<IReadOnlyList<T>> QueryAsync<T>(
         string sql,
         object? parameters = null,
-        CancellationToken cancellationToken = default) =>
-        new(sql, parameters, Transaction, cancellationToken: cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        DbConnection connection = await GetOpenConnectionAsync(cancellationToken);
+        IEnumerable<T> rows = await connection.QueryAsync<T>(CreateCommand(sql, parameters, cancellationToken));
+        return rows.AsList();
+    }
+
+    public async Task<T?> QuerySingleOrDefaultAsync<T>(
+        string sql,
+        object? parameters = null,
+        CancellationToken cancellationToken = default)
+    {
+        DbConnection connection = await GetOpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleOrDefaultAsync<T>(CreateCommand(sql, parameters, cancellationToken));
+    }
+
+    public async Task<T> QuerySingleAsync<T>(
+        string sql,
+        object? parameters = null,
+        CancellationToken cancellationToken = default)
+    {
+        DbConnection connection = await GetOpenConnectionAsync(cancellationToken);
+        return await connection.QuerySingleAsync<T>(CreateCommand(sql, parameters, cancellationToken));
+    }
+
+    public async Task<T?> ExecuteScalarAsync<T>(
+        string sql,
+        object? parameters = null,
+        CancellationToken cancellationToken = default)
+    {
+        DbConnection connection = await GetOpenConnectionAsync(cancellationToken);
+        return await connection.ExecuteScalarAsync<T>(CreateCommand(sql, parameters, cancellationToken));
+    }
+
+    /// <returns>The number of rows affected.</returns>
+    public async Task<int> ExecuteAsync(
+        string sql,
+        object? parameters = null,
+        CancellationToken cancellationToken = default)
+    {
+        DbConnection connection = await GetOpenConnectionAsync(cancellationToken);
+        return await connection.ExecuteAsync(CreateCommand(sql, parameters, cancellationToken));
+    }
 
     /// <exception cref="InvalidOperationException">A transaction is already active.</exception>
     public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)
@@ -150,6 +191,9 @@ public sealed class ProtectYouDbContext : IDisposable, IAsyncDisposable
             _connection = null;
         }
     }
+
+    private CommandDefinition CreateCommand(string sql, object? parameters, CancellationToken cancellationToken) =>
+        new(sql, parameters, Transaction, cancellationToken: cancellationToken);
 
     private DbTransaction GetActiveTransaction(string operation)
     {

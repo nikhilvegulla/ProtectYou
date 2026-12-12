@@ -220,7 +220,7 @@ public sealed class DatabaseSchemaTests
         await using var dbContext = _database.CreateDbContext();
         var claim = parties.NewClaim((decimal)claimedAmount, (decimal)estimatedLiability, (decimal?)approvedAmount);
 
-        var exception = await Assert.ThrowsAsync<SqlException>(() => new ClaimRepository(dbContext).CreateAsync(claim));
+        var exception = await Assert.ThrowsAsync<SqlException>(() => new ClaimRepository(dbContext, TestMappers.Mapper).CreateAsync(claim));
 
         Assert.Equal(CheckOrForeignKeyViolation, exception.Number);
         Assert.Contains(expectedConstraint, exception.Message);
@@ -231,7 +231,7 @@ public sealed class DatabaseSchemaTests
     {
         ClaimParties parties = await ClaimParties.CreateAsync(_database);
         await using var dbContext = _database.CreateDbContext();
-        var repository = new ClaimRepository(dbContext);
+        var repository = new ClaimRepository(dbContext, TestMappers.Mapper);
         var first = parties.NewClaim();
         await repository.CreateAsync(first);
 
@@ -267,7 +267,7 @@ public sealed class DatabaseSchemaTests
         var claim = parties.NewClaim();
         await using (var dbContext = _database.CreateDbContext())
         {
-            await new ClaimRepository(dbContext).CreateAsync(claim);
+            await new ClaimRepository(dbContext, TestMappers.Mapper).CreateAsync(claim);
         }
 
         await using var connection = new SqlConnection(_database.ConnectionString);

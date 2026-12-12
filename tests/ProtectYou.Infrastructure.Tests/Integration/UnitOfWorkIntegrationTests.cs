@@ -1,5 +1,4 @@
 using System.Data.Common;
-using Dapper;
 using Microsoft.Extensions.DependencyInjection;
 using ProtectYou.Application.Interfaces;
 using ProtectYou.Core.Entities;
@@ -129,11 +128,12 @@ public sealed class UnitOfWorkIntegrationTests : IAsyncLifetime
         DbConnection connection = await dbContext.GetOpenConnectionAsync();
         Assert.NotNull(dbContext.Transaction);
         Assert.Same(connection, dbContext.Transaction.Connection);
-        Assert.Equal(1, await connection.ExecuteScalarAsync<int>(dbContext.CreateCommand("SELECT @@TRANCOUNT;")));
+        Assert.Equal(1, await dbContext.ExecuteScalarAsync<int>("SELECT @@TRANCOUNT;"));
 
         await _unitOfWork.RollbackAsync();
 
-        Assert.Equal(0, await connection.ExecuteScalarAsync<int>(dbContext.CreateCommand("SELECT @@TRANCOUNT;")));
+        Assert.Equal(0, await dbContext.ExecuteScalarAsync<int>("SELECT @@TRANCOUNT;"));
+        Assert.Same(connection, await dbContext.GetOpenConnectionAsync());
         Assert.Equal(0, await CountAsync("dbo.Document", claim.ClaimId));
     }
 

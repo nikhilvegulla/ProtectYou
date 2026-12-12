@@ -47,7 +47,7 @@ ProtectYou Insurance processes **motor and property claims across six markets**.
 | Runtime / target framework | .NET 8 (`net8.0`) | In place |
 | Web API | ASP.NET Core Web API (controllers) | In place (only `/health` so far) |
 | API documentation | Swashbuckle.AspNetCore 6.6.2 (Swagger / OpenAPI) | In place |
-| Data access | Dapper 2.1.100 | In place: `ProtectYouDbContext`, six repositories and Unit of Work |
+| Data access | Dapper 2.1.100, AutoMapper 15.1.4 | In place: `ProtectYouDbContext`, database models, six repositories and Unit of Work |
 | SQL Server driver | Microsoft.Data.SqlClient 7.1.2 | In place: connection factory |
 | Configuration / DI / health checks | Microsoft.Extensions.Configuration.Abstractions 8.0.0, DependencyInjection.Abstractions 8.0.2, Diagnostics.HealthChecks.Abstractions 8.0.34 | In place (Infrastructure) |
 | Tests | xUnit 2.5.3, Microsoft.NET.Test.Sdk 17.8.0 | In place (unit tests, no database) |
@@ -116,6 +116,11 @@ ProtectYou/
 │   │   └── Constants/
 │   └── ProtectYou.Infrastructure/
 │       ├── Data/                  IDbConnectionFactory, SqlConnectionFactory, ProtectYouDbContext, DatabaseHealthCheck
+│       ├── Models/                Internal row types: DbUser, DbPolicy, DbClaim, DbClaimHistory,
+│       │                          DbClaimPayment, DbDocument
+│       ├── Mapping/               DatabaseMappingProfile (Core entity ↔ Db model, enums as SMALLINT)
+│       ├── Queries/               SQL text as constants: UserQueries, PolicyQueries, ClaimQueries,
+│       │                          ClaimHistoryQueries, ClaimPaymentQueries, DocumentQueries
 │       ├── Repositories/          Dapper implementations of the six repository interfaces
 │       ├── UnitOfWork/            UnitOfWork
 │       └── Extensions/            ServiceCollectionExtensions (AddInfrastructure)
@@ -152,15 +157,16 @@ ProtectYou.API ──────────► ProtectYou.Application ──�
 | **ProtectYou.Application** | Use-case layer: service interfaces and implementations, DTOs, validators, application-level workflows. Defines repository interfaces that Infrastructure implements. |
 | **ProtectYou.Core** | Domain: entities, enums, domain constants and domain-level business rules (e.g. the claim status state machine). Has no project or infrastructure dependencies. |
 | **ProtectYou.Infrastructure** | SQL Server integration: connection factory, Dapper repository implementations and DI registration for data access. |
-| **ProtectYou.Infrastructure.Tests** | xUnit tests. Unit tests cover `ProtectYouDbContext`, the Unit of Work and DI registration with in-memory fake ADO.NET objects. Integration tests (trait `Category=Integration`) create a throwaway SQL Server database, run the `database/` scripts and test the schema, every repository and Unit of Work transactions. |
+| **ProtectYou.Infrastructure.Tests** | xUnit tests. Unit tests cover `ProtectYouDbContext`, AutoMapper configuration, the Unit of Work and DI registration with in-memory fake ADO.NET objects. Integration tests (trait `Category=Integration`) create a throwaway SQL Server database, run the `database/` scripts and test the schema, every repository and Unit of Work transactions. |
 
 ### Data access
 
 | Piece | Location | Lifetime | Role |
 |---|---|---|---|
 | `IDbConnectionFactory` / `SqlConnectionFactory` | Infrastructure `Data/` | Singleton | Creates a **new, unopened** `SqlConnection` on every call. Holds only the connection string; never holds an open connection. |
-| `ProtectYouDbContext` | Infrastructure `Data/` | Scoped | Lightweight connection and transaction context (no change tracking). Owns the scope's single connection, created and opened on first use, and is the **only** place transactions are begun, committed and rolled back. Rejects nested transactions. Commit or rollback always ends the transaction, even on failure. Throws instead of reopening if the connection is lost during a transaction. Throws `ObjectDisposedException` after disposal. Disposes the transaction (an uncommitted one rolls back) and the connection at the end of the scope. |
-| Repositories (`User`, `Policy`, `Claim`, `ClaimHistory`, `ClaimPayment`, `Document`) | Interfaces in Application `Interfaces/Repositories/`, implementations in Infrastructure `Repositories/` | Scoped | All SQL lives here: async Dapper, parameterized queries, explicit column lists. Every command is built with `ProtectYouDbContext.CreateCommand`, so it runs on the scope's connection and active transaction. Persistence only; business rules belong in Application services. |
+| `ProtectYouDbContext` | Infrastructure `Data/` | Scoped | Lightweight connection and transaction context (no change tracking). Exposes Dapper wrappers (`QueryAsync`, `QuerySingleOrDefaultAsync`, `QuerySingleAsync`, `ExecuteScalarAsync`, `ExecuteAsync`) that open the scope's connection when needed and attach the active transaction and cancellation token, so repositories never handle connections. Owns the scope's single connection, created and opened on first use, and is the **only** place transactions are begun, committed and rolled back. Rejects nested transactions. Commit or rollback always ends the transaction, even on failure. Throws instead of reopening if the connection is lost during a transaction. Throws `ObjectDisposedException` after disposal. Disposes the transaction (an uncommitted one rolls back) and the connection at the end of the scope. |
+| `DatabaseMappingProfile` | Infrastructure `Mapping/` | Singleton (`IMapper`) | AutoMapper profile. Maps each Core entity to its internal `Db` row model and back. Enum properties are explicitly cast to and from `short`, so SMALLINT columns never store enum names. Registered once by `AddAutoMapper`. |
+| Repositories (`User`, `Policy`, `Claim`, `ClaimHistory`, `ClaimPayment`, `Document`) | Interfaces in Application `Interfaces/Repositories/`, implementations in Infrastructure `Repositories/` | Scoped | Map a Core entity to its `Db` model, pass that model to Dapper, and map rows back to Core entities. Repository interfaces still return Core entities. The SQL text lives in one internal static class per table in Infrastructure `Queries/`. Commands run through the context's Dapper wrappers, so they share the scope's connection and active transaction. Persistence only; business rules belong in Application services. |
 | `IUnitOfWork` / `UnitOfWork` | Interface in Application, implementation in Infrastructure `UnitOfWork/` | Scoped | The Application layer's entry point for transactional work. Exposes the six repositories (`Users`, `Policies`, `Claims`, `ClaimHistory`, `ClaimPayments`, `Documents`) and `BeginTransactionAsync`, `CommitAsync`, `RollbackAsync` and `HasActiveTransaction`, delegating to `ProtectYouDbContext`. Throws `InvalidOperationException` when beginning twice, or when committing or rolling back with no active transaction. |
 | `DatabaseHealthCheck` | Infrastructure `Data/` | Per check | Opens its own connection and runs `SELECT 1;`. |
 
@@ -168,10 +174,12 @@ Because the repositories and the Unit of Work share the scoped `ProtectYouDbCont
 
 Repository behaviour worth knowing:
 
+- **Mapping:** reads load a `Db` model and map it to a Core entity. Writes map the Core entity to a `Db` model and pass that model to Dapper. A missing row is returned as `null` before mapping. Enum filters (`GetByUserTypeAsync`, `GetClaimsByStatusAsync`, the completed-payment sum) pass the `short` value, not the enum.
 - **Missing records:** `GetBy…` methods return `null` (single) or an empty list. `UpdateAsync` / `UpdateStatusAsync` return `false`.
 - **Generated values:** `CreateAsync` generates the `Guid` key when it is empty. Database-generated values (`CreatedOn`, `UpdatedOn`, `ActionTakenOn`, `UploadedOn` in UTC, and `RowVersion`) are written back onto the entity.
 - **Optimistic concurrency:** `ClaimRepository.UpdateAsync` updates only when the claim's `RowVersion` still matches, and returns `false` if another user changed it first. It updates only the mutable fields (status, adjuster, estimated liability, approved amount, repairer estimate, description); `ClaimNumber`, `ClaimedBy`, `PolicyId`, `ClaimedAmount`, `IncidentDate` and `CreatedOn` are never changed.
-- **Enums** are stored as their `SMALLINT` values, never as names.
+- **Enums** are stored as their `SMALLINT` values, never as names. The `Db` models use `short`; AutoMapper casts both ways.
+- AutoMapper is **15.1.4**. Versions before 15.1.4 have high-severity denial-of-service advisories, and 16.x pulls .NET 10 libraries into this .NET 8 solution. 15.x is dual-licensed: without a license key it logs a warning and still maps. No key is stored in the repository. Set `AUTOMAPPER_LICENSE_KEY` if you have one. The `Db` models are `internal`, so the API project cannot reference them.
 - **Exceptions:** database errors (for example a CHECK, foreign key or unique violation) surface as `SqlException`; repositories do not catch them.
 
 Intended usage pattern (no application service uses it yet):

@@ -1,78 +1,45 @@
-using System.Data.Common;
-using Dapper;
+using AutoMapper;
 using ProtectYou.Application.Interfaces.Repositories;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
 using ProtectYou.Infrastructure.Data;
+using ProtectYou.Infrastructure.Models;
+using ProtectYou.Infrastructure.Queries;
 
 namespace ProtectYou.Infrastructure.Repositories;
 
 public sealed class ClaimPaymentRepository : IClaimPaymentRepository
 {
-    private const string SelectPayment = """
-        SELECT PaymentId, ClaimId, Amount, PaymentStatus, PaymentDate, PaymentReference, CreatedOn
-        FROM dbo.ClaimPayment
-        """;
-
-    private const string SelectCompletedAmount = """
-        SELECT ISNULL(SUM(Amount), 0)
-        FROM dbo.ClaimPayment
-        WHERE ClaimId = @ClaimId
-          AND PaymentStatus = @PaymentStatus;
-        """;
-
-    private const string InsertPayment = """
-        INSERT INTO dbo.ClaimPayment (PaymentId, ClaimId, Amount, PaymentStatus, PaymentDate, PaymentReference)
-        OUTPUT INSERTED.CreatedOn
-        VALUES (@PaymentId, @ClaimId, @Amount, @PaymentStatus, @PaymentDate, @PaymentReference);
-        """;
-
-    private const string UpdatePaymentStatus = """
-        UPDATE dbo.ClaimPayment
-        SET PaymentStatus = @PaymentStatus,
-            PaymentDate = @PaymentDate,
-            PaymentReference = @PaymentReference
-        WHERE PaymentId = @PaymentId;
-        """;
-
     private readonly ProtectYouDbContext _dbContext;
+    private readonly IMapper _mapper;
 
-    public ClaimPaymentRepository(ProtectYouDbContext dbContext)
+    public ClaimPaymentRepository(ProtectYouDbContext dbContext, IMapper mapper)
     {
         _dbContext = dbContext;
+        _mapper = mapper;
     }
 
     public async Task<ClaimPayment?> GetByIdAsync(Guid paymentId, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
+        DbClaimPayment? row = await _dbContext.QuerySingleOrDefaultAsync<DbClaimPayment>(
+            ClaimPaymentQueries.GetById, new { PaymentId = paymentId }, cancellationToken);
 
-        return await connection.QuerySingleOrDefaultAsync<ClaimPayment>(_dbContext.CreateCommand(
-            $"{SelectPayment} WHERE PaymentId = @PaymentId;",
-            new { PaymentId = paymentId },
-            cancellationToken));
+        return row is null ? null : _mapper.Map<ClaimPayment>(row);
     }
 
     public async Task<IReadOnlyList<ClaimPayment>> GetByClaimIdAsync(Guid claimId, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
+        IReadOnlyList<DbClaimPayment> rows = await _dbContext.QueryAsync<DbClaimPayment>(
+            ClaimPaymentQueries.GetByClaimId, new { ClaimId = claimId }, cancellationToken);
 
-        IEnumerable<ClaimPayment> payments = await connection.QueryAsync<ClaimPayment>(_dbContext.CreateCommand(
-            $"{SelectPayment} WHERE ClaimId = @ClaimId ORDER BY CreatedOn, PaymentId;",
-            new { ClaimId = claimId },
-            cancellationToken));
-
-        return payments.AsList();
+        return _mapper.Map<List<ClaimPayment>>(rows);
     }
 
-    public async Task<decimal> GetCompletedAmountByClaimIdAsync(Guid claimId, CancellationToken cancellationToken = default)
-    {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
-
-        return await connection.ExecuteScalarAsync<decimal>(_dbContext.CreateCommand(
-            SelectCompletedAmount,
-            new { ClaimId = claimId, PaymentStatus = PaymentStatus.Completed },
-            cancellationToken));
-    }
+    public async Task<decimal> GetCompletedAmountByClaimIdAsync(Guid claimId, CancellationToken cancellationToken = default) =>
+        await _dbContext.ExecuteScalarAsync<decimal>(
+            ClaimPaymentQueries.GetAmountByClaimIdAndStatus,
+            new { ClaimId = claimId, PaymentStatus = (short)PaymentStatus.Completed },
+            cancellationToken);
 
     public async Task CreateAsync(ClaimPayment payment, CancellationToken cancellationToken = default)
     {
@@ -81,19 +48,14 @@ public sealed class ClaimPaymentRepository : IClaimPaymentRepository
             payment.PaymentId = Guid.NewGuid();
         }
 
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
-
-        payment.CreatedOn = await connection.QuerySingleAsync<DateTime>(
-            _dbContext.CreateCommand(InsertPayment, payment, cancellationToken));
+        DbClaimPayment parameters = _mapper.Map<DbClaimPayment>(payment);
+        payment.CreatedOn = await _dbContext.QuerySingleAsync<DateTime>(
+            ClaimPaymentQueries.Insert, parameters, cancellationToken);
     }
 
     public async Task<bool> UpdateStatusAsync(ClaimPayment payment, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
-
-        int affectedRows = await connection.ExecuteAsync(
-            _dbContext.CreateCommand(UpdatePaymentStatus, payment, cancellationToken));
-
-        return affectedRows > 0;
+        DbClaimPayment parameters = _mapper.Map<DbClaimPayment>(payment);
+        return await _dbContext.ExecuteAsync(ClaimPaymentQueries.UpdateStatus, parameters, cancellationToken) > 0;
     }
 }

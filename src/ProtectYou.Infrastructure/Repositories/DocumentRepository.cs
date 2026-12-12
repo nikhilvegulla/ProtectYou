@@ -1,51 +1,37 @@
-using System.Data.Common;
-using Dapper;
+using AutoMapper;
 using ProtectYou.Application.Interfaces.Repositories;
 using ProtectYou.Core.Entities;
 using ProtectYou.Infrastructure.Data;
+using ProtectYou.Infrastructure.Models;
+using ProtectYou.Infrastructure.Queries;
 
 namespace ProtectYou.Infrastructure.Repositories;
 
 public sealed class DocumentRepository : IDocumentRepository
 {
-    private const string SelectDocument = """
-        SELECT DocumentId, ClaimId, FileName, StoredFileName, ContentType, FileSize, StoragePath, UploadedBy, UploadedOn
-        FROM dbo.Document
-        """;
-
-    private const string InsertDocument = """
-        INSERT INTO dbo.Document (DocumentId, ClaimId, FileName, StoredFileName, ContentType, FileSize, StoragePath, UploadedBy)
-        OUTPUT INSERTED.UploadedOn
-        VALUES (@DocumentId, @ClaimId, @FileName, @StoredFileName, @ContentType, @FileSize, @StoragePath, @UploadedBy);
-        """;
-
     private readonly ProtectYouDbContext _dbContext;
+    private readonly IMapper _mapper;
 
-    public DocumentRepository(ProtectYouDbContext dbContext)
+    public DocumentRepository(ProtectYouDbContext dbContext, IMapper mapper)
     {
         _dbContext = dbContext;
+        _mapper = mapper;
     }
 
     public async Task<Document?> GetByIdAsync(Guid documentId, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
+        DbDocument? row = await _dbContext.QuerySingleOrDefaultAsync<DbDocument>(
+            DocumentQueries.GetById, new { DocumentId = documentId }, cancellationToken);
 
-        return await connection.QuerySingleOrDefaultAsync<Document>(_dbContext.CreateCommand(
-            $"{SelectDocument} WHERE DocumentId = @DocumentId;",
-            new { DocumentId = documentId },
-            cancellationToken));
+        return row is null ? null : _mapper.Map<Document>(row);
     }
 
     public async Task<IReadOnlyList<Document>> GetByClaimIdAsync(Guid claimId, CancellationToken cancellationToken = default)
     {
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
+        IReadOnlyList<DbDocument> rows = await _dbContext.QueryAsync<DbDocument>(
+            DocumentQueries.GetByClaimId, new { ClaimId = claimId }, cancellationToken);
 
-        IEnumerable<Document> documents = await connection.QueryAsync<Document>(_dbContext.CreateCommand(
-            $"{SelectDocument} WHERE ClaimId = @ClaimId ORDER BY UploadedOn, DocumentId;",
-            new { ClaimId = claimId },
-            cancellationToken));
-
-        return documents.AsList();
+        return _mapper.Map<List<Document>>(rows);
     }
 
     public async Task CreateAsync(Document document, CancellationToken cancellationToken = default)
@@ -55,9 +41,8 @@ public sealed class DocumentRepository : IDocumentRepository
             document.DocumentId = Guid.NewGuid();
         }
 
-        DbConnection connection = await _dbContext.GetOpenConnectionAsync(cancellationToken);
-
-        document.UploadedOn = await connection.QuerySingleAsync<DateTime>(
-            _dbContext.CreateCommand(InsertDocument, document, cancellationToken));
+        DbDocument parameters = _mapper.Map<DbDocument>(document);
+        document.UploadedOn = await _dbContext.QuerySingleAsync<DateTime>(
+            DocumentQueries.Insert, parameters, cancellationToken);
     }
 }

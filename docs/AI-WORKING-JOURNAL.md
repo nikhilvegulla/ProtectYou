@@ -275,6 +275,48 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 - **Flaky ordering:** a claim-list test failed in one run. Two claims inserted back to back can share a `CreatedOn` value, so `ORDER BY CreatedOn DESC` was not deterministic. `ClaimNumber` was added as a tie-breaker, and the test no longer assumes insertion order.
 - **Test data types:** xUnit does not convert integer `[InlineData]` values to `double?`, so those values were written as `double` literals.
 
+**Outcome:** pending user review (uncommitted). Refined by the next entry before review.
+
+### 2026-12-12 — SQL moved into query classes; repeated connection handling removed
+
+**Prompt:** "make the sql queries into new files (consts), create file like ClaimQueries, and place all the queries as strings there as static. use them in the repo. also is there any way to eliminate the repeated getting connection??"
+
+**What the AI did:**
+
+- **Query classes:** added `Infrastructure/Queries/` with one `internal static` class per table (`UserQueries`, `PolicyQueries`, `ClaimQueries`, `ClaimHistoryQueries`, `ClaimPaymentQueries`, `DocumentQueries`).
+  - Each query is a `public const string`, which in C# is implicitly static.
+  - Each class shares its column list through a private `const` that the queries embed with const string interpolation.
+  - The classes are `internal` so the SQL stays an Infrastructure detail.
+- **Dapper wrappers:** added `QueryAsync`, `QuerySingleOrDefaultAsync`, `QuerySingleAsync`, `ExecuteScalarAsync` and `ExecuteAsync` to `ProtectYouDbContext`.
+  - Each gets the scope's open connection and builds the command with the active transaction and cancellation token.
+  - `CreateCommand` is now private, so repositories can't build a command that misses the transaction.
+- **Repositories:** most methods are now one line; they no longer touch `DbConnection` or Dapper directly.
+- **Tests:** the shared-transaction integration test now checks `@@TRANCOUNT` through the context's `ExecuteScalarAsync`.
+
+**Alternative considered:** a `RepositoryBase` class holding the same helpers. Rejected, because the context already owns the connection and transaction, and a base class would add inheritance for no extra benefit.
+
+**Outcome:** pending user review (uncommitted). Refined by the next entry before review.
+
+### 2026-12-12 — Database models and AutoMapper
+
+**Prompt (summary):** introduce internal `Db`-prefixed models for the six tables, map them to Core entities with AutoMapper, and make the Dapper repositories use the models. Repository interfaces stay on Core entities. No schema, controller, or service changes.
+
+**What the AI did:**
+
+- **Models** in `Infrastructure/Models/`: `DbUser`, `DbPolicy`, `DbClaim`, `DbClaimHistory`, `DbClaimPayment`, `DbDocument`. Property names match the columns. Enums are `short`. The classes are `internal`, with `InternalsVisibleTo` for the test project, so the API project cannot reference them.
+- **Profile** `Infrastructure/Mapping/DatabaseMappingProfile.cs`. Each pair is mapped both ways. Enum members are explicitly cast to and from `short`. Names that already match (including `DateOnly`, nullable decimals, `Guid?` and `byte[]` row version) use convention mapping.
+- **Repositories** take `IMapper`. Reads query a `Db` model and map it to the entity, returning `null` before mapping when the row is missing. Writes map the entity to a `Db` model and pass that object to Dapper. `OUTPUT` results (`CreatedOn`, `RowVersion`, and the other generated timestamps) stay small private types, because they are not full rows.
+- Enum filter parameters (`UserType`, `Status`, completed `PaymentStatus`) are passed as `short`, not as the enum.
+- **DI:** `AddInfrastructure` calls `AddAutoMapper` once. `IMapper` is a singleton. Existing context, repository and Unit of Work registrations are unchanged.
+- **Tests:** mapping round-trips for all six types (nullables, enums, row version) plus `AssertConfigurationIsValid`. A fake command records Dapper parameter `DbType`, so inserts and enum filters are checked to send `Int16` rather than an enum (`Int32`) or a name.
+
+**Package choice:**
+
+- AutoMapper **14.0.0** is MIT but NuGet reports three high-severity advisories (GHSA-rvv3-g6hj-g44x, GHSA-6vhm-j9h7-f9gh, GHSA-gpwp-5797-mjff).
+- **16.3.0** is patched but its `net8.0` assets depend on `Microsoft.Extensions.*` 10.0.0.
+- **15.1.4** is the patched 15.x release whose `net8.0` dependencies stay on 8.x (`Microsoft.Extensions.Logging.Abstractions` 8.0.0, `Microsoft.Extensions.Options` 8.0.0, `Microsoft.IdentityModel.JsonWebTokens` 8.14.0). Installed this version.
+- 15.x is dual-licensed. No license key is in the repository. Without one, AutoMapper logs a warning and mapping still runs. `AUTOMAPPER_LICENSE_KEY` can be set outside the repo.
+
 **Outcome:** pending user review (uncommitted).
 
 ---
@@ -362,7 +404,22 @@ The API process from an earlier task (PID 44432) still locks `src/ProtectYou.API
 | Scripts against the `ProtectYou` database | `sqlcmd -d ProtectYou -i database\00N_*.sql` (twice) plus catalog queries | **Not run** (skipped by the user). The `ProtectYou` database still has no tables |
 | Scripts in a fresh database | Integration fixture: `CREATE DATABASE`, then all six scripts run **twice** | Succeeded both times (proves creation order and re-runnability) |
 
-`DocumentRepository.DeleteAsync` was removed after these runs, together with the delete assertions in `DocumentRepository_CreatesAndReads`, which now asserts missing-document lookups instead. **The rebuild and test rerun after that removal were not run** (skipped by the user). The results above therefore describe the code with `DeleteAsync` still present.
+`DocumentRepository.DeleteAsync` was removed after these runs, together with the delete assertions in `DocumentRepository_CreatesAndReads`, which now asserts missing-document lookups instead. **The rebuild and test rerun after that removal were not run** (skipped by the user). The results above therefore describe the code with `DeleteAsync` still present. The removal was verified by the next run below.
+
+### 2026-12-12 — Query classes and context Dapper wrappers
+
+| Check | Command / method | Result |
+|---|---|---|
+| Leftover connection handling | `rg "using Dapper\|GetOpenConnectionAsync\|CreateCommand" src/ProtectYou.Infrastructure/Repositories` | None |
+| Solution build | `dotnet build ProtectYou.sln --artifacts-path <temp>` | Succeeded, 0 warnings, 0 errors |
+| All tests | `dotnet test ProtectYou.sln --artifacts-path <temp> --no-build` | **64 passed**, 0 failed, 0 skipped (also covers the `DeleteAsync` removal) |
+| Test database cleanup | Count of `ProtectYou_IntegrationTests_%` databases | 0 |
+
+### 2026-12-12 — Database models and AutoMapper
+
+| Check | Command / method | Result |
+|---|---|---|
+| Solution build and tests | `dotnet build` / `dotnet test` with `--artifacts-path` | **Not run.** The commands were skipped in this session, so no pass count is claimed. |
 
 ### Automated tests
 
