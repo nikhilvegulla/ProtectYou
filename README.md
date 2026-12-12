@@ -1,8 +1,8 @@
 # ProtectYou — Claims Workbench
 
-A fullstack **Claims Workbench** for ProtectYou Insurance: a unified interface for claims adjusters to manage their caseload, review claim details, update claim status, attach documents, and communicate with partner repairers.
+A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-facing interface to manage a caseload, review claim details, move claims through their lifecycle, assess and approve amounts, track payments, attach documents, and track communication with partner repairers.
 
-**Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular
+**Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
 > **Status: Solution scaffolding only.** The .NET solution and project structure are in place and build successfully. No business functionality, database schema, API endpoints or frontend exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
@@ -22,6 +22,8 @@ The brief states the backend is being built by a separate team, but the task her
 
 AI-assisted development is part of the process and is recorded in [`docs/AI-WORKING-JOURNAL.md`](docs/AI-WORKING-JOURNAL.md).
 
+Engineering standards (architecture, coding conventions, database rules, business rules, testing and AI assistant instructions) are defined in [`.cursor/skills/protectyou-engineering-standards/SKILL.md`](.cursor/skills/protectyou-engineering-standards/SKILL.md). That document is the source of truth; the business rules summarized below are taken from it.
+
 ## Problem Statement
 
 ProtectYou Insurance processes **motor and property claims across six markets**. Claims adjusters currently work from a fragmented mix of legacy screens, spreadsheets and email threads. The business wants a modern Claims Workbench to replace that patchwork.
@@ -31,7 +33,7 @@ ProtectYou Insurance processes **motor and property claims across six markets**.
 | Area | Constraint | Choice |
 |---|---|---|
 | **Backend** | C#/.NET or Java/Spring Boot | ASP.NET Core (.NET 8) |
-| **Frontend** | Any, must be justified | Angular (Planned) |
+| **Frontend** | Any, must be justified | Angular 19 (Planned) |
 | **Database** | Any, must be justified | SQL Server (LocalDB for local dev) |
 | **Deployment** | No pipeline required | None — local only |
 | **Runtime** | Must run locally | SQL Server LocalDB, no containers |
@@ -48,7 +50,7 @@ ProtectYou Insurance processes **motor and property claims across six markets**.
 | Data access | Dapper 2.1.100 | Package installed, no repositories yet |
 | SQL Server driver | Microsoft.Data.SqlClient 7.1.2 | Package installed, no connection code yet |
 | Database | SQL Server LocalDB | Planned |
-| Frontend | Angular | Planned |
+| Frontend | Angular 19 | Planned |
 
 ### Why ASP.NET Core
 
@@ -67,11 +69,11 @@ Dapper keeps SQL explicit. The caseload view is a filter-heavy query problem (st
 
 Trade-off accepted: LocalDB is Windows-only and single-user. Pointing at a full SQL Server instance only requires a different connection string.
 
-### Why Angular (Planned)
+### Why Angular 19 (Planned)
 
-- The workbench is a line-of-business app with deep routes and heavy forms. Angular's DI, router guards/resolvers and typed reactive forms match that shape.
-- TypeScript end-to-end, paired with a client generated from the API's OpenAPI document.
-- RxJS suits filtered, debounced caseload queries and polled message threads.
+- The workbench is a line-of-business app with deep routes and heavy forms. Angular's standalone components, DI, lazy-loaded feature routes and typed reactive forms match that shape.
+- Strict TypeScript end-to-end, with typed request and response models for the API contract.
+- RxJS suits filtered, debounced, paginated caseload queries (`switchMap`) and loading related data together (`forkJoin`).
 
 Trade-off accepted: heavier than React or Svelte for a small app, but the structure pays off for a form-heavy internal tool.
 
@@ -87,6 +89,9 @@ A lightweight Clean Architecture inside a **modular monolith**: one deployable w
 ProtectYou/
 ├── ProtectYou.sln
 ├── README.md
+├── .cursor/
+│   ├── rules/engineering-standards.mdc
+│   └── skills/protectyou-engineering-standards/SKILL.md
 ├── docs/
 │   └── AI-WORKING-JOURNAL.md
 └── src/
@@ -112,7 +117,7 @@ ProtectYou/
 
 The `ProtectYou/` folder at the root holds the original Visual Studio Web API template project. It is no longer part of the solution and can be deleted.
 
-Planned additions: `src/ProtectYou.Web/` (Angular) and a `tests/` folder.
+Planned additions: `src/ProtectYou.Web/` (Angular 19, organised by feature under `core/`, `shared/` and `features/`) and a `tests/` folder.
 
 ### Project dependencies
 
@@ -146,26 +151,88 @@ All modules below are **(Planned)**. None are implemented yet.
 
 | Module | Capability |
 |---|---|
-| **Caseload management** | Adjuster sees and filters their assigned claims |
-| **Claim detail** | Full view of a single claim and its history |
-| **Status transitions** | Move a claim through an explicit, validated lifecycle |
-| **Document attachment** | Upload and associate documents with a claim |
-| **Repairer communication** | Claim-scoped message threads with partner repairers |
+| **Claims dashboard** | Overview of the adjuster's workload |
+| **Claim listing** | Search, filtering and server-side pagination of claims |
+| **Claim details** | Full view of a single claim |
+| **Claim status updates** | Move a claim through the validated lifecycle below |
+| **Financial assessment and approval** | Record estimated liability and approve amounts |
+| **Payment tracking** | Record payments and derive settled and remaining amounts |
+| **Claim history** | Audit trail of meaningful business changes |
+| **Document management (basic)** | Upload and associate documents with a claim |
+| **Repairer communication tracking (basic)** | Record communication with partner repairers, scoped to a claim |
+
+## Business Rules
+
+These rules are defined in the engineering standards and must be enforced in the backend. Frontend checks are a convenience only. **None are implemented yet.**
+
+### Claim lifecycle
+
+| Current status | Allowed next status |
+|---|---|
+| Submitted | UnderReview |
+| UnderReview | PendingInformation, Approved, PartiallyApproved, Rejected |
+| PendingInformation | UnderReview |
+| Approved | PartiallySettled, Settled |
+| PartiallyApproved | PartiallySettled, Settled |
+| PartiallySettled | Settled |
+| Rejected | None (terminal) |
+| Settled | None (terminal) |
+
+### Financial amounts
+
+| Amount | Meaning |
+|---|---|
+| `ClaimedAmount` | Original amount requested |
+| `RepairerEstimateAmount` | Repairer's current estimate |
+| `EstimatedLiability` | Adjuster's current assessment |
+| `ApprovedAmount` | Formally approved amount |
+| `SettledAmount` | Calculated from completed payments only |
+| `RemainingAmount` | `ApprovedAmount - SettledAmount` |
+
+Rules:
+
+1. Estimated liability must be non-negative.
+2. Approved amount cannot exceed estimated liability or the claimed amount.
+3. Cumulative completed payments must not exceed the approved amount.
+4. Pending and failed payments do not contribute to the settled amount.
+5. Completed payments greater than zero but less than the approved amount mean **PartiallySettled**; equal to the approved amount means **Settled**.
+6. Payment recording, settled-amount calculation and the resulting status update happen in one transaction.
+
+### Approval status
+
+- `ApprovedAmount` equal to `EstimatedLiability` gives **Approved**.
+- `ApprovedAmount` lower than `EstimatedLiability` gives **PartiallyApproved**.
+
+Approval status and payment settlement status are separate concepts.
+
+### Audit history
+
+Meaningful business changes are recorded in `ClaimHistory` with the action, previous value, new value, timestamp and acting user. Each claim update and its history entry are saved in the same transaction.
 
 ### Planned cross-cutting design
 
 - **Multi-market:** market is a first-class dimension on `Claim` (currency, locale, claim-type availability). Single schema with a `MarketId` discriminator plus row-level filtering; adjusters are scoped to the markets they are licensed for.
-- **Claim status:** an explicit state machine in the domain layer with validated transitions, not a free-text field. Status history is append-only.
-- **No hard deletes:** closure and cancellation are statuses.
+- **No hard deletes:** claims are never deleted; `Rejected` and `Settled` are terminal statuses.
 - **Concurrency:** optimistic concurrency via `rowversion`.
+- **Error handling:** centralized exception handling; no stack traces, SQL or internal details in responses.
 
-### Scope decisions (Planned)
+## Scope
 
-Deliberately out of scope, and why:
+Out of scope unless explicitly approved:
 
-- **Real authentication:** adjuster identity will be stubbed. The interesting problem is the claims domain, not re-implementing OIDC.
-- **Cloud blob storage:** documents go to local disk behind an abstraction.
-- **Real-time push:** messages will poll rather than use SignalR.
+- Customer-facing claim submission.
+- Authentication and authorization. Adjuster identity will be stubbed.
+- Real payment gateway integration. Payments are recorded, not processed.
+- External repairer portal.
+- Real email or SMS integration.
+- Fraud detection and AI-based claim assessment.
+- Microservices architecture.
+- Complex workflow engines.
+
+Other simplifications:
+
+- **Document storage:** local disk outside any publicly served folder, with server-generated file names and validated file type and size.
+- **Real-time push:** none (no SignalR).
 - **Full i18n:** market config exists in the model, but the UI ships in English.
 
 ---
@@ -177,9 +244,11 @@ Deliberately out of scope, and why:
 Planned contract:
 
 - REST over JSON, versioned at `/api/v1`.
-- Resources: `/claims`, `/claims/{id}`, `/claims/{id}/status`, `/claims/{id}/documents`, `/claims/{id}/messages`.
+- Candidate resources: `/claims`, `/claims/{id}`, `/claims/{id}/status`, `/claims/{id}/documents`. Endpoints for financial assessment, payments, history and repairer communication are still to be defined.
 - Status changes are a **transition command**, not a `PATCH` of a status field; the server validates legality.
-- Pagination, filtering and sorting on `/claims`.
+- Server-side pagination, search and filtering on `/claims`.
+- DTOs only; database entities are never exposed directly.
+- Status codes: `400` invalid request, `404` not found, `409` business rule or state conflict (e.g. an illegal transition), `500` unexpected error.
 - Errors as RFC 7807 `ProblemDetails`.
 - OpenAPI document served by Swagger UI at `/swagger` in Development.
 
@@ -191,14 +260,17 @@ Candidate entities, to be refined during implementation:
 
 | Entity | Notes |
 |---|---|
-| `Claim` | Root aggregate. Reference number, type (Motor/Property), status, market, value, dates |
+| `Claim` | Root aggregate. Reference number, type (Motor/Property), status, market, dates, and the financial amounts listed under Business Rules |
 | `Policy` | The policy a claim is made against; policyholder details |
 | `Adjuster` | Assignee; scoped to one or more markets |
-| `ClaimStatusHistory` | Append-only audit of every transition, with actor and timestamp |
+| `Payment` | Payment against a claim, with status Pending, Completed or Failed; only Completed payments count towards `SettledAmount` |
+| `ClaimHistory` | Append-only audit of meaningful business changes: action, previous value, new value, timestamp, acting user |
 | `Document` | Attachment metadata; file stored on local disk |
 | `Repairer` | Partner organisation |
-| `MessageThread` / `Message` | Adjuster–repairer communication, scoped to a claim |
+| Repairer communication | Basic claim-scoped communication records; exact shape to be defined |
 | `Market` | Six reference rows: currency, locale, config |
+
+Planned conventions: `DECIMAL(18,2)` for money, `DATETIME2` for timestamps, `DATE` for date-only values, `NVARCHAR` for text, and indexes driven by the caseload query and filter requirements.
 
 ## Setup Instructions
 
@@ -240,8 +312,7 @@ Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:52
 Recorded because the brief is deliberately underspecified. These were inferred, not specified.
 
 - An adjuster works a caseload scoped to the markets they're licensed for; they do not see global claim volume.
-- Claim status transitions are constrained; not every status is reachable from every other.
 - Repairer communication is claim-scoped. There is no standalone inbox.
 - Documents are immutable once attached; corrections mean attaching a new version.
-- Claims are never deleted. Closure and cancellation are statuses.
+- Claims are never deleted. `Rejected` and `Settled` are terminal statuses.
 - Concurrent edits by multiple adjusters on one claim are realistic and handled with optimistic concurrency, not last-write-wins.

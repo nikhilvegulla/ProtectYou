@@ -40,7 +40,7 @@ Current position: step 2 is complete. Steps 3 onwards have not started.
 | Backend | ASP.NET Core, .NET 8 | Allowed by the brief; strong fit for a transactional, relational domain. `net8.0` was already the target of the initial Visual Studio project and was kept. |
 | Data access | Dapper + Microsoft.Data.SqlClient | Explicit, reviewable SQL for a filter-heavy caseload. No migrations; schema is hand-written. |
 | Database | SQL Server LocalDB | Relational integrity, transactions, `rowversion` concurrency, zero-install on Windows. |
-| Frontend | Angular (planned) | Opinionated structure for a form-heavy, route-heavy internal tool. |
+| Frontend | Angular 19 (planned) | Opinionated structure for a form-heavy, route-heavy internal tool. Version set by the engineering standards. |
 | API docs | Swashbuckle (Swagger) | Already used by the initial project; OpenAPI output can drive a generated Angular client. |
 
 **Change from the earlier plan:** the first README draft named EF Core for data access and used the project names `ProtectYou.Api` and `ProtectYou.Domain`. The solution setup specified Dapper and the names `ProtectYou.API` and `ProtectYou.Core`, and the README was updated to match.
@@ -106,7 +106,31 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 
 **Human decisions recorded in the standards:** the claim status lifecycle and allowed transitions, the financial and approval rules, and the MVP scope (which adds a dashboard, financial assessment and approval, and payment tracking).
 
-**Outcome:** pending review.
+**Outcome:** accepted.
+
+### 2026-12-12 — README aligned with the standards; review workflow agreed
+
+**Context:** After adopting the standards, the AI pointed out where the README conflicted with them. The user asked for the README to be updated, and set two standing instructions:
+
+1. Update the README and related documents, including this journal, with every change.
+2. Do not commit until the user has reviewed the changes.
+
+**What the AI did:**
+
+- Updated `README.md`:
+  - The frontend is now Angular 19.
+  - The planned module list now matches the in-scope priorities in the standards.
+  - New Business Rules section: claim lifecycle, financial amounts and rules, approval status, audit history.
+  - New Scope section with the out-of-scope list from the standards.
+  - Added the `Payment` entity and renamed `ClaimStatusHistory` to `ClaimHistory`.
+  - Repairer communication is now basic communication tracking, not message threads.
+  - Added the planned database type conventions and HTTP status code conventions.
+  - Linked the README to the standards.
+- Payments, financial assessment, history and repairer communication endpoints are listed as still to be defined; no endpoint paths were invented.
+- Added a "Review workflow" section to `.cursor/rules/engineering-standards.mdc` with both instructions, so they apply in future sessions.
+- Left all changes uncommitted for review.
+
+**Outcome:** pending user review (uncommitted).
 
 ---
 
@@ -117,6 +141,12 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 - **Initial result:** `dotnet add package` without a version installed the newest release, Microsoft.Data.SqlClient **8.0.0**.
 - **Problem:** on `net8.0`, 8.0.0 pulls in .NET 10 runtime packages (e.g. System.Text.Json 10.0.15, Microsoft.Extensions.* 10.0.15), mixing runtime generations in a .NET 8 app.
 - **Change:** pinned to **7.1.2**, the newest release whose `net8.0` dependencies are all 8.x. The nuspec dependency groups for 6.1.x, 7.1.2 and 8.0.0 were compared before choosing. 7.1.2 also avoids the Azure.Identity dependency chain present in 6.1.x.
+
+### README terminal statuses (corrected to match the standards)
+
+- **Earlier content:** the first README (carried over from the original planning notes) stated "Closure and cancellation are statuses".
+- **Problem:** the standards define the full status list, which has no Closed or Cancelled status. `Rejected` and `Settled` are the terminal statuses.
+- **Change:** the README now says claims are never deleted and that `Rejected` and `Settled` are terminal. The assumption "status transitions are constrained" was also removed from the Assumptions list, because the transitions are now specified rather than inferred.
 
 ### Suggestions rejected by the user
 

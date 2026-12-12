@@ -1,8 +1,13 @@
 ---
-description: Apply the ProtectYou engineering standards to every change
+description: Apply the ProtectYou engineering standards and review workflow to every change
 alwaysApply: true
 ---
 
 Before creating, modifying, reviewing or testing any code, SQL, configuration or documentation in this repository, read and follow `.cursor/skills/protectyou-engineering-standards/SKILL.md`.
 
 Its business rules (claim lifecycle, financial rules, approval status, audit history) and its AI coding assistant instructions (before, while and after writing code; AI Working Journal updates; Definition of Done) are mandatory.
+
+## Review workflow
+
+- With every change, update `README.md` and `docs/AI-WORKING-JOURNAL.md` (and any other affected documentation) in the same piece of work so they reflect the actual state of the repository.
+- Do not run `git commit` (or push) until the user has reviewed the changes and explicitly asks for a commit. Leave changes uncommitted in the working tree and list them for review.
