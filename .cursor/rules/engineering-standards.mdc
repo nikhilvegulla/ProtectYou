@@ -1,0 +1,8 @@
+---
+description: Apply the ProtectYou engineering standards to every change
+alwaysApply: true
+---
+
+Before creating, modifying, reviewing or testing any code, SQL, configuration or documentation in this repository, read and follow `.cursor/skills/protectyou-engineering-standards/SKILL.md`.
+
+Its business rules (claim lifecycle, financial rules, approval status, audit history) and its AI coding assistant instructions (before, while and after writing code; AI Working Journal updates; Definition of Done) are mandatory.

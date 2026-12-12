@@ -95,6 +95,19 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 
 **Outcome:** pending review.
 
+### 2026-12-12 — Engineering standards adopted
+
+**Prompt (summary):** The user provided a full engineering standards document (architecture, C#/API, SQL Server/Dapper, claim business rules, Angular 19, security, testing, AI assistant instructions, scope, definition of done). The user asked for it to be saved as a skill and followed for every change.
+
+**What the AI did:**
+
+- Saved the document verbatim as a project skill: `.cursor/skills/protectyou-engineering-standards/SKILL.md`.
+- Added an always-applied project rule, `.cursor/rules/engineering-standards.mdc`, that points to the skill. A skill is only loaded when the agent judges it relevant; the rule makes the standards apply to every change.
+
+**Human decisions recorded in the standards:** the claim status lifecycle and allowed transitions, the financial and approval rules, and the MVP scope (which adds a dashboard, financial assessment and approval, and payment tracking).
+
+**Outcome:** pending review.
+
 ---
 
 ## 6. AI Suggestions Rejected or Modified
