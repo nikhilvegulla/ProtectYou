@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using Dapper;
 
 namespace ProtectYou.Infrastructure.Data;
 
@@ -57,6 +58,16 @@ public sealed class ProtectYouDbContext : IDisposable, IAsyncDisposable
         await _connection.OpenAsync(cancellationToken);
         return _connection;
     }
+
+    /// <summary>
+    /// Builds a Dapper command bound to the active transaction (if any). Repositories must use this
+    /// for every command so their work joins the current unit of work.
+    /// </summary>
+    public CommandDefinition CreateCommand(
+        string sql,
+        object? parameters = null,
+        CancellationToken cancellationToken = default) =>
+        new(sql, parameters, Transaction, cancellationToken: cancellationToken);
 
     /// <exception cref="InvalidOperationException">A transaction is already active.</exception>
     public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)

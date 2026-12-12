@@ -203,7 +203,7 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 - `UnitOfWork` is now a thin delegating class. It is kept because Application cannot reference Infrastructure, so it is the only way application services can control transactions, and it groups the repositories.
 - Repositories can technically call `BeginTransactionAsync` on the context directly. By convention only the Unit of Work does; no extra interface was added to enforce this.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** accepted. Committed by the user's request together with the next entry (`5c905db`).
 
 ### 2026-12-12 — Repositories and models removed
 
@@ -228,6 +228,53 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 
 **Consequence:** there is no longer any proof that Dapper commands pick up the context's transaction. That needs re-testing when repositories are added.
 
+**Outcome:** accepted. The user reviewed and asked for a commit: `5c905db` "Add Dapper data access foundation with DbContext and Unit of Work".
+
+### 2026-12-12 — Database tables, entities and Dapper repositories
+
+**Prompt (summary):** a detailed task to implement exactly six tables (`User`, `Policy`, `Claim`, `ClaimHistory`, `ClaimPayment`, `Document`), with the column list, types and amount constraints given per table, plus Core entities and enums, repository interfaces in `Application/Interfaces/Repositories`, Dapper implementations, Unit of Work integration, DI, and validation against the `ProtectYou` database. No controllers, services, ClaimCommunication or extra tables.
+
+**What the AI did:**
+
+- **SQL scripts (`database/001`–`006`):**
+  - One re-runnable script per table, in the given creation order.
+  - All constraints are explicitly named.
+  - The specified amount and date checks, plus range checks for every `SMALLINT` enum column.
+  - Foreign-key and lookup indexes. Indexes on low-selectivity or unqueried columns were deliberately skipped, and the README records why.
+- **Core:**
+  - Six entities with no navigation properties or attributes. `DateOnly` for `DATE`, `byte[]` for `ROWVERSION`, nullable where the column allows `NULL`.
+  - Five `short`-backed enums: `UserType`, `PolicyStatus`, `ClaimStatus`, `PaymentStatus` and `ClaimHistoryField`.
+- **Application:** six repository interfaces with `CancellationToken` on every method.
+- **Infrastructure:**
+  - Six Dapper repositories. Each command goes through a new `ProtectYouDbContext.CreateCommand` helper, so it always carries the active transaction and the cancellation token.
+  - Database-generated values are written back onto the entity using `OUTPUT INSERTED`.
+  - `ClaimRepository.UpdateAsync` uses `RowVersion` for optimistic concurrency.
+- **Unit of Work and DI:** `IUnitOfWork` exposes the six repositories. `AddInfrastructure` registers them as scoped, one registration per service.
+- **Tests:**
+  - Updated the unit tests for the new constructor.
+  - Added DI tests: single scoped registrations, and the Unit of Work exposing the scope's repository instances.
+  - Added 30 SQL Server integration tests: schema, every repository, constraints, and Unit of Work commit, rollback and shared transaction. They run against a throwaway LocalDB database.
+
+**Decisions the AI made where the brief was silent (documented in the README Assumptions):**
+
+- **Enum values:**
+  - `ClaimStatus` 1–8 follows the lifecycle order in the standards.
+  - `PolicyStatus` is Active, Expired, Cancelled.
+  - `PaymentStatus` is Pending, Completed, Failed, the three statuses named in the standards.
+  - `ClaimHistoryField` lists the six claim fields that can change after creation.
+- **Foreign-key nullability:** every foreign key is `NOT NULL` except `ClaimHistory.ActionTakenBy`, the only column the brief marked `NULL`. Consequence: `Claim.AdjusterId` must be set when a claim is created. Flagged for the user to confirm.
+- **Timestamps:** creation timestamps come from the database (`SYSUTCDATETIME()`), including `Claim.CreatedOn`. That column has no `DEFAULT` in the brief, so the INSERT supplies `SYSUTCDATETIME()` instead of adding a default.
+- **`ClaimRepository.UpdateAsync`:** changes only the mutable fields and returns `false` for a missing or concurrently modified claim rather than throwing.
+- **Extra payment methods:** `IClaimPaymentRepository` has `GetByIdAsync` and `UpdateStatusAsync` in addition to the brief's examples, because a payment moves from Pending to Completed or Failed.
+- **No document delete:** `IDocumentRepository` has no `DeleteAsync`. The brief made it conditional ("if appropriate"), and the README assumes documents are immutable once attached. The AI first implemented it, then removed it for this reason.
+- **No custom date handler:** no Dapper type handler was added for `DateOnly`. The integration tests showed Dapper 2.1.100 with SqlClient 7.1.2 maps `DATE` to `DateOnly` natively.
+- **No exception middleware:** centralized exception middleware was not added, because the task excluded API work. Outside Development, unhandled exceptions return a bare 500 without SQL details. This is recorded as a known limitation.
+
+**Problems found and fixed during validation:**
+
+- **Flaky ordering:** a claim-list test failed in one run. Two claims inserted back to back can share a `CreatedOn` value, so `ORDER BY CreatedOn DESC` was not deterministic. `ClaimNumber` was added as a tie-breaker, and the test no longer assumes insertion order.
+- **Test data types:** xUnit does not convert integer `[InlineData]` values to `double?`, so those values were written as `double` literals.
+
 **Outcome:** pending user review (uncommitted).
 
 ---
@@ -249,6 +296,7 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 ### Suggestions rejected by the user
 
 - **Throwaway integration-test database (2026-12-12):** the AI recommended that integration tests create a temporary database with minimal `Claims` and `ClaimHistory` tables, to prove commit and rollback against real SQL Server. The user chose not to touch any database. As a result, commit and rollback were verified with fake ADO.NET objects only.
+- **Running the schema scripts against `ProtectYou` (2026-12-12):** the AI proposed running the six scripts twice against the real `ProtectYou` LocalDB database and querying the catalog. The user skipped this step, so the scripts have been run only against the throwaway integration-test databases.
 - **Further runtime checks (2026-12-12):** the user skipped three proposed steps. The first was calling `/health` with the default `localhost` configuration to observe the failure response. The second was stopping the API process the AI had started. The third was upgrading the test project's packages to fix a vulnerability advisory (see section 7).
 
 ### Mistakes made by the AI
@@ -302,9 +350,55 @@ The locked-file failure will clear once that API process is stopped. The AI did 
 | API compilation | `dotnet build src/ProtectYou.API/ProtectYou.API.csproj -o <temp folder>` | Succeeded, 0 warnings, 0 errors |
 | Unit tests | `dotnet test ProtectYou.sln --no-build` | **30 passed**, 0 failed, 0 skipped |
 
+### 2026-12-12 — Database tables, entities and Dapper repositories
+
+The API process from an earlier task (PID 44432) still locks `src/ProtectYou.API/bin`. To avoid stopping it, the solution was built and tested with `--artifacts-path` pointing at a temporary folder, which builds every project without writing to the locked folder.
+
+| Check | Command / method | Result |
+|---|---|---|
+| Solution build | `dotnet build ProtectYou.sln --artifacts-path <temp>` | Succeeded, 0 warnings, 0 errors |
+| All tests | `dotnet test ProtectYou.sln --artifacts-path <temp> --no-build` | First run: 63 passed, 1 failed (the flaky ordering test above). After the fix: **64 passed**, 0 failed, 0 skipped, on three consecutive runs |
+| Test database cleanup | Count of `ProtectYou_IntegrationTests_%` databases on LocalDB after the runs | 0 |
+| Scripts against the `ProtectYou` database | `sqlcmd -d ProtectYou -i database\00N_*.sql` (twice) plus catalog queries | **Not run** (skipped by the user). The `ProtectYou` database still has no tables |
+| Scripts in a fresh database | Integration fixture: `CREATE DATABASE`, then all six scripts run **twice** | Succeeded both times (proves creation order and re-runnability) |
+
+`DocumentRepository.DeleteAsync` was removed after these runs, together with the delete assertions in `DocumentRepository_CreatesAndReads`, which now asserts missing-document lookups instead. **The rebuild and test rerun after that removal were not run** (skipped by the user). The results above therefore describe the code with `DeleteAsync` still present.
+
 ### Automated tests
 
-`tests/ProtectYou.Infrastructure.Tests`. There were 18 tests on the first run (2026-12-12) and 34 after the `ProtectYouDbContext` refactor. After the repositories were removed there are **30**, all passing. The repository tests and the transaction demonstration listed under "Tests from the first run" were removed with the repositories. Current coverage:
+`tests/ProtectYou.Infrastructure.Tests`. Test counts so far:
+
+- 18 on the first run (2026-12-12).
+- 34 after the `ProtectYouDbContext` refactor.
+- 30 after the first repositories were removed.
+- **64** after the database layer task: 34 unit tests and 30 SQL Server integration tests.
+
+The integration tests (trait `Category=Integration`) run against a throwaway LocalDB database:
+
+- **Schema:**
+  - The script order.
+  - Exactly six tables.
+  - Every PK and unique key.
+  - All nine foreign keys with their columns.
+  - All CHECK and DEFAULT constraint names.
+  - All nonclustered indexes.
+  - Column types and nullability against the conventions.
+  - Each Claim amount rule, the Policy date and coverage rules, payment amount, file size, user type, a foreign key and claim-number uniqueness, each rejected by SQL Server.
+- **Repositories:**
+  - Every column round-trips for each entity, including `DateOnly`, `decimal`, nullable values and `RowVersion`.
+  - Enums are stored as `SMALLINT` numbers.
+  - Lookups by number, adjuster, status, email, type and user.
+  - Missing records return `null` or an empty list.
+  - Claim update persists only the mutable fields, refreshes `UpdatedOn` and `RowVersion`, and returns `false` for a stale `RowVersion` or a missing claim.
+  - History ordering and nullable `ActionTakenBy`.
+  - The completed-payment sum counts only Completed payments, including after a status update.
+- **Unit of Work (resolved through the real DI registration):**
+  - Commit persists a claim update and its history together.
+  - Rollback discards claim, history, payment and document writes.
+  - A SQL failure mid-transaction rolls back the earlier writes.
+  - Repositories share one connection, and `@@TRANCOUNT` is 1 on it. A document insert succeeds against an uncommitted claim, which only works when both run in the same transaction.
+
+Unit test coverage:
 
 - **`ProtectYouDbContext`:**
   - No connection created at construction.
@@ -333,7 +427,7 @@ Tests from the first run:
   - A missing or blank connection string throws.
 - **`SqlConnectionFactory`:** returns a new, closed `SqlConnection` on each call.
 
-Not covered: the SQL itself against a real SQL Server schema (no tables exist, and the user chose not to touch a database).
+Not covered: business rules (status transitions, approval status, cumulative payment limit). They are not implemented yet; they belong to the planned Application services.
 
 ### Manual testing
 

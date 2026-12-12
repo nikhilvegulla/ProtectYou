@@ -1,0 +1,39 @@
+using ProtectYou.Core.Entities;
+using ProtectYou.Core.Enums;
+
+namespace ProtectYou.Application.Interfaces.Repositories;
+
+/// <summary>
+/// Persistence for claims only. Status transitions and financial rules are enforced by the
+/// application before calling <see cref="UpdateAsync"/>.
+/// </summary>
+public interface IClaimRepository
+{
+    /// <returns>The claim, or <c>null</c> if it does not exist.</returns>
+    Task<Claim?> GetByIdAsync(Guid claimId, CancellationToken cancellationToken = default);
+
+    /// <returns>The claim, or <c>null</c> if no claim has this number.</returns>
+    Task<Claim?> GetByClaimNumberAsync(string claimNumber, CancellationToken cancellationToken = default);
+
+    /// <returns>The adjuster's claims, newest first.</returns>
+    Task<IReadOnlyList<Claim>> GetClaimsByAdjusterAsync(Guid adjusterId, CancellationToken cancellationToken = default);
+
+    /// <returns>Claims in the given status, newest first.</returns>
+    Task<IReadOnlyList<Claim>> GetClaimsByStatusAsync(ClaimStatus status, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Inserts the claim. A new <see cref="Claim.ClaimId"/> is generated when it is empty.
+    /// <see cref="Claim.CreatedOn"/> (UTC) and <see cref="Claim.RowVersion"/> are set from the database.
+    /// </summary>
+    Task CreateAsync(Claim claim, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Updates the mutable fields (status, adjuster, estimated liability, approved amount, repairer estimate
+    /// and description) if <see cref="Claim.RowVersion"/> still matches the stored row. On success,
+    /// <see cref="Claim.UpdatedOn"/> (UTC) and <see cref="Claim.RowVersion"/> are refreshed from the database.
+    /// </summary>
+    /// <returns>
+    /// <c>false</c> if the claim does not exist or was changed by someone else since it was read.
+    /// </returns>
+    Task<bool> UpdateAsync(Claim claim, CancellationToken cancellationToken = default);
+}

@@ -3,8 +3,10 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ProtectYou.Application.Interfaces;
+using ProtectYou.Application.Interfaces.Repositories;
 using ProtectYou.Infrastructure.Data;
 using ProtectYou.Infrastructure.Extensions;
+using ProtectYou.Infrastructure.Repositories;
 using ProtectYou.Infrastructure.Tests.Fakes;
 
 namespace ProtectYou.Infrastructure.Tests;
@@ -23,6 +25,64 @@ public sealed class InfrastructureRegistrationTests
         Assert.IsType<SqlConnectionFactory>(scope.ServiceProvider.GetRequiredService<IDbConnectionFactory>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<ProtectYouDbContext>());
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<IUnitOfWork>());
+        Assert.IsType<UserRepository>(scope.ServiceProvider.GetRequiredService<IUserRepository>());
+        Assert.IsType<PolicyRepository>(scope.ServiceProvider.GetRequiredService<IPolicyRepository>());
+        Assert.IsType<ClaimRepository>(scope.ServiceProvider.GetRequiredService<IClaimRepository>());
+        Assert.IsType<ClaimHistoryRepository>(scope.ServiceProvider.GetRequiredService<IClaimHistoryRepository>());
+        Assert.IsType<ClaimPaymentRepository>(scope.ServiceProvider.GetRequiredService<IClaimPaymentRepository>());
+        Assert.IsType<DocumentRepository>(scope.ServiceProvider.GetRequiredService<IDocumentRepository>());
+    }
+
+    [Fact]
+    public void AddInfrastructure_RegistersEachServiceExactlyOnceAsScoped()
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:DefaultConnection"] = TestConnectionString
+            })
+            .Build();
+
+        IServiceCollection services = new ServiceCollection().AddInfrastructure(configuration);
+
+        Type[] scopedServices =
+        [
+            typeof(ProtectYouDbContext),
+            typeof(IUnitOfWork),
+            typeof(IUserRepository),
+            typeof(IPolicyRepository),
+            typeof(IClaimRepository),
+            typeof(IClaimHistoryRepository),
+            typeof(IClaimPaymentRepository),
+            typeof(IDocumentRepository)
+        ];
+
+        foreach (Type serviceType in scopedServices)
+        {
+            ServiceDescriptor descriptor = Assert.Single(services, d => d.ServiceType == serviceType);
+            Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
+        }
+
+        Assert.Equal(
+            ServiceLifetime.Singleton,
+            Assert.Single(services, d => d.ServiceType == typeof(IDbConnectionFactory)).Lifetime);
+    }
+
+    [Fact]
+    public void AddInfrastructure_UnitOfWorkExposesTheScopeRepositories()
+    {
+        using ServiceProvider provider = BuildProvider(TestConnectionString);
+        using IServiceScope scope = provider.CreateScope();
+        IServiceProvider services = scope.ServiceProvider;
+
+        var unitOfWork = services.GetRequiredService<IUnitOfWork>();
+
+        Assert.Same(services.GetRequiredService<IUserRepository>(), unitOfWork.Users);
+        Assert.Same(services.GetRequiredService<IPolicyRepository>(), unitOfWork.Policies);
+        Assert.Same(services.GetRequiredService<IClaimRepository>(), unitOfWork.Claims);
+        Assert.Same(services.GetRequiredService<IClaimHistoryRepository>(), unitOfWork.ClaimHistory);
+        Assert.Same(services.GetRequiredService<IClaimPaymentRepository>(), unitOfWork.ClaimPayments);
+        Assert.Same(services.GetRequiredService<IDocumentRepository>(), unitOfWork.Documents);
     }
 
     [Fact]

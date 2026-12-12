@@ -1,5 +1,6 @@
 using ProtectYou.Application.Interfaces;
 using ProtectYou.Infrastructure.Data;
+using ProtectYou.Infrastructure.Repositories;
 using ProtectYou.Infrastructure.Tests.Fakes;
 
 namespace ProtectYou.Infrastructure.Tests;
@@ -13,7 +14,14 @@ public sealed class UnitOfWorkTests : IAsyncLifetime
     public UnitOfWorkTests()
     {
         _dbContext = new ProtectYouDbContext(_connectionFactory);
-        _unitOfWork = new UnitOfWork.UnitOfWork(_dbContext);
+        _unitOfWork = new UnitOfWork.UnitOfWork(
+            _dbContext,
+            new UserRepository(_dbContext),
+            new PolicyRepository(_dbContext),
+            new ClaimRepository(_dbContext),
+            new ClaimHistoryRepository(_dbContext),
+            new ClaimPaymentRepository(_dbContext),
+            new DocumentRepository(_dbContext));
     }
 
     public Task InitializeAsync() => Task.CompletedTask;

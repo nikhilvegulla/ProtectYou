@@ -4,7 +4,7 @@ A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-f
 
 **Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
-> **Status: Data access foundation in place.** The .NET solution builds, and the Dapper connection and transaction infrastructure (`ProtectYouDbContext` and Unit of Work) is set up and unit-tested, with a `/health` endpoint. No repositories, domain models, business features, database schema, business API endpoints or frontend exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+> **Status: Database layer in place.** The .NET solution builds. SQL scripts for six tables, Core entities and enums, Dapper repositories and a Unit of Work that exposes them are implemented and tested against SQL Server (LocalDB), with a `/health` endpoint. No application services, business workflows, business API endpoints or frontend exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
 ---
 
@@ -47,7 +47,7 @@ ProtectYou Insurance processes **motor and property claims across six markets**.
 | Runtime / target framework | .NET 8 (`net8.0`) | In place |
 | Web API | ASP.NET Core Web API (controllers) | In place (only `/health` so far) |
 | API documentation | Swashbuckle.AspNetCore 6.6.2 (Swagger / OpenAPI) | In place |
-| Data access | Dapper 2.1.100 | In place: `ProtectYouDbContext` and Unit of Work; no repositories yet |
+| Data access | Dapper 2.1.100 | In place: `ProtectYouDbContext`, six repositories and Unit of Work |
 | SQL Server driver | Microsoft.Data.SqlClient 7.1.2 | In place: connection factory |
 | Configuration / DI / health checks | Microsoft.Extensions.Configuration.Abstractions 8.0.0, DependencyInjection.Abstractions 8.0.2, Diagnostics.HealthChecks.Abstractions 8.0.34 | In place (Infrastructure) |
 | Tests | xUnit 2.5.3, Microsoft.NET.Test.Sdk 17.8.0 | In place (unit tests, no database) |
@@ -94,6 +94,7 @@ ProtectYou/
 ├── .cursor/
 │   ├── rules/engineering-standards.mdc
 │   └── skills/protectyou-engineering-standards/SKILL.md
+├── database/                      001_Create_User.sql … 006_Create_Document.sql (run in number order)
 ├── docs/
 │   └── AI-WORKING-JOURNAL.md
 ├── src/
@@ -104,20 +105,24 @@ ProtectYou/
 │   │   └── Program.cs
 │   ├── ProtectYou.Application/
 │   │   ├── Interfaces/            IUnitOfWork
+│   │   │   └── Repositories/      IUserRepository, IPolicyRepository, IClaimRepository,
+│   │   │                          IClaimHistoryRepository, IClaimPaymentRepository, IDocumentRepository
 │   │   ├── Services/
 │   │   ├── DTOs/
 │   │   └── Validators/
 │   ├── ProtectYou.Core/
-│   │   ├── Entities/
-│   │   ├── Enums/
+│   │   ├── Entities/              User, Policy, Claim, ClaimHistory, ClaimPayment, Document
+│   │   ├── Enums/                 UserType, PolicyStatus, ClaimStatus, PaymentStatus, ClaimHistoryField
 │   │   └── Constants/
 │   └── ProtectYou.Infrastructure/
 │       ├── Data/                  IDbConnectionFactory, SqlConnectionFactory, ProtectYouDbContext, DatabaseHealthCheck
-│       ├── Repositories/          (empty; repositories come in a later task)
+│       ├── Repositories/          Dapper implementations of the six repository interfaces
 │       ├── UnitOfWork/            UnitOfWork
 │       └── Extensions/            ServiceCollectionExtensions (AddInfrastructure)
 └── tests/
     └── ProtectYou.Infrastructure.Tests/
+        ├── Fakes/                 In-memory ADO.NET fakes for unit tests
+        └── Integration/           SQL Server tests (schema, repositories, Unit of Work)
 ```
 
 The `ProtectYou/` folder at the root holds the original Visual Studio Web API template project. It is no longer part of the solution and can be deleted.
@@ -147,7 +152,7 @@ ProtectYou.API ──────────► ProtectYou.Application ──�
 | **ProtectYou.Application** | Use-case layer: service interfaces and implementations, DTOs, validators, application-level workflows. Defines repository interfaces that Infrastructure implements. |
 | **ProtectYou.Core** | Domain: entities, enums, domain constants and domain-level business rules (e.g. the claim status state machine). Has no project or infrastructure dependencies. |
 | **ProtectYou.Infrastructure** | SQL Server integration: connection factory, Dapper repository implementations and DI registration for data access. |
-| **ProtectYou.Infrastructure.Tests** | xUnit unit tests for `ProtectYouDbContext`, the Unit of Work and DI registration, using in-memory fake ADO.NET connections and transactions (no database). |
+| **ProtectYou.Infrastructure.Tests** | xUnit tests. Unit tests cover `ProtectYouDbContext`, the Unit of Work and DI registration with in-memory fake ADO.NET objects. Integration tests (trait `Category=Integration`) create a throwaway SQL Server database, run the `database/` scripts and test the schema, every repository and Unit of Work transactions. |
 
 ### Data access
 
@@ -155,11 +160,19 @@ ProtectYou.API ──────────► ProtectYou.Application ──�
 |---|---|---|---|
 | `IDbConnectionFactory` / `SqlConnectionFactory` | Infrastructure `Data/` | Singleton | Creates a **new, unopened** `SqlConnection` on every call. Holds only the connection string; never holds an open connection. |
 | `ProtectYouDbContext` | Infrastructure `Data/` | Scoped | Lightweight connection and transaction context (no change tracking). Owns the scope's single connection, created and opened on first use, and is the **only** place transactions are begun, committed and rolled back. Rejects nested transactions. Commit or rollback always ends the transaction, even on failure. Throws instead of reopening if the connection is lost during a transaction. Throws `ObjectDisposedException` after disposal. Disposes the transaction (an uncommitted one rolls back) and the connection at the end of the scope. |
-| Repositories (Planned) | Interfaces in Application, implementations in Infrastructure `Repositories/` | Scoped | Will hold all SQL. They are expected to take `ProtectYouDbContext` and use its connection and `Transaction` for every Dapper call. |
-| `IUnitOfWork` / `UnitOfWork` | Interface in Application, implementation in Infrastructure `UnitOfWork/` | Scoped | The Application layer's entry point for transactional work: `BeginTransactionAsync`, `CommitAsync`, `RollbackAsync` and `HasActiveTransaction`, delegating to `ProtectYouDbContext`. Throws `InvalidOperationException` when beginning twice, or when committing or rolling back with no active transaction. |
+| Repositories (`User`, `Policy`, `Claim`, `ClaimHistory`, `ClaimPayment`, `Document`) | Interfaces in Application `Interfaces/Repositories/`, implementations in Infrastructure `Repositories/` | Scoped | All SQL lives here: async Dapper, parameterized queries, explicit column lists. Every command is built with `ProtectYouDbContext.CreateCommand`, so it runs on the scope's connection and active transaction. Persistence only; business rules belong in Application services. |
+| `IUnitOfWork` / `UnitOfWork` | Interface in Application, implementation in Infrastructure `UnitOfWork/` | Scoped | The Application layer's entry point for transactional work. Exposes the six repositories (`Users`, `Policies`, `Claims`, `ClaimHistory`, `ClaimPayments`, `Documents`) and `BeginTransactionAsync`, `CommitAsync`, `RollbackAsync` and `HasActiveTransaction`, delegating to `ProtectYouDbContext`. Throws `InvalidOperationException` when beginning twice, or when committing or rolling back with no active transaction. |
 | `DatabaseHealthCheck` | Infrastructure `Data/` | Per check | Opens its own connection and runs `SELECT 1;`. |
 
-Because future repositories and the Unit of Work will share the scoped `ProtectYouDbContext`, every repository call made while a transaction is active will run on the same connection and transaction, and repositories will never open their own connections. The health check deliberately uses its own short-lived connection from the factory, so it never interferes with a request's transaction.
+Because the repositories and the Unit of Work share the scoped `ProtectYouDbContext`, every repository call made while a transaction is active runs on the same connection and transaction. Repositories never open their own connections. The health check deliberately uses its own short-lived connection from the factory, so it never interferes with a request's transaction.
+
+Repository behaviour worth knowing:
+
+- **Missing records:** `GetBy…` methods return `null` (single) or an empty list. `UpdateAsync` / `UpdateStatusAsync` return `false`.
+- **Generated values:** `CreateAsync` generates the `Guid` key when it is empty. Database-generated values (`CreatedOn`, `UpdatedOn`, `ActionTakenOn`, `UploadedOn` in UTC, and `RowVersion`) are written back onto the entity.
+- **Optimistic concurrency:** `ClaimRepository.UpdateAsync` updates only when the claim's `RowVersion` still matches, and returns `false` if another user changed it first. It updates only the mutable fields (status, adjuster, estimated liability, approved amount, repairer estimate, description); `ClaimNumber`, `ClaimedBy`, `PolicyId`, `ClaimedAmount`, `IncidentDate` and `CreatedOn` are never changed.
+- **Enums** are stored as their `SMALLINT` values, never as names.
+- **Exceptions:** database errors (for example a CHECK, foreign key or unique violation) surface as `SqlException`; repositories do not catch them.
 
 Intended usage pattern (no application service uses it yet):
 
@@ -167,7 +180,8 @@ Intended usage pattern (no application service uses it yet):
 await unitOfWork.BeginTransactionAsync(cancellationToken);
 try
 {
-    // repository calls
+    await unitOfWork.Claims.UpdateAsync(claim, cancellationToken);
+    await unitOfWork.ClaimHistory.CreateAsync(historyEntry, cancellationToken);
     await unitOfWork.CommitAsync(cancellationToken);
 }
 catch
@@ -305,27 +319,28 @@ When the check fails, the description is the fixed text `Database connection fai
 
 ## Database Design
 
-> **Placeholder.** No tables, scripts or seed data exist yet.
+Six tables in the `dbo` schema, created by the scripts in `database/` in this order (each depends only on earlier ones). No seed data exists yet.
 
-Candidate entities, to be refined during implementation:
+| # | Table | Key columns and relationships | Constraints and indexes |
+|---|---|---|---|
+| 1 | `[User]` | `UserId` PK; `Email` unique; `UserType` (1 Claimant, 2 Adjuster, 3 PartnerRepairer) | `CK_User_UserType` |
+| 2 | `Policy` | `PolicyId` PK; `PolicyNumber` unique; `UserId` → `User`; `StartDate`/`EndDate` (`DATE`); `CoverageAmount`; `CurrencyCode CHAR(3)`; `PolicyStatus` (1 Active, 2 Expired, 3 Cancelled) | `CoverageAmount >= 0`, `EndDate >= StartDate`, status range; `IX_Policy_UserId` |
+| 3 | `Claim` | `ClaimId` PK; `ClaimNumber` unique; `ClaimedBy`, `AdjusterId` → `User`; `PolicyId` → `Policy`; `Status` (1–8, see Claim lifecycle); amounts; `IncidentDate DATE`; `CreatedOn`/`UpdatedOn`; `RowVersion ROWVERSION` | `ClaimedAmount > 0`, `EstimatedLiability >= 0`, `ApprovedAmount`/`RepairerEstimateAmount >= 0` when present, `ApprovedAmount <= EstimatedLiability`, `ApprovedAmount <= ClaimedAmount`, status range; indexes on `PolicyId`, `ClaimedBy`, `AdjusterId`, `Status` |
+| 4 | `ClaimHistory` | `ClaimHistoryId` PK; `ClaimId` → `Claim`; `ActionTakenBy` → `User` (nullable); `FieldName` (1 Status, 2 AdjusterId, 3 EstimatedLiability, 4 ApprovedAmount, 5 RepairerEstimateAmount, 6 Description); `OldValue`/`NewValue`; `ActionTakenOn` defaults to `SYSUTCDATETIME()` | Field range; `IX_ClaimHistory_ClaimId_ActionTakenOn` |
+| 5 | `ClaimPayment` | `PaymentId` PK; `ClaimId` → `Claim`; `Amount`; `PaymentStatus` (1 Pending, 2 Completed, 3 Failed); `PaymentDate`; `PaymentReference`; `CreatedOn` defaults to `SYSUTCDATETIME()` | `Amount > 0`, status range; `IX_ClaimPayment_ClaimId` including `PaymentStatus` and `Amount` (covers the completed-amount sum) |
+| 6 | `Document` | `DocumentId` PK; `ClaimId` → `Claim`; `UploadedBy` → `User`; file name, stored name, content type, `FileSize BIGINT`, storage path; `UploadedOn` defaults to `SYSUTCDATETIME()` | `FileSize >= 0`; `IX_Document_ClaimId` |
 
-| Entity | Notes |
-|---|---|
-| `Claim` | Root aggregate. Reference number, type (Motor/Property), status, market, dates, and the financial amounts listed under Business Rules |
-| `Policy` | The policy a claim is made against; policyholder details |
-| `Adjuster` | Assignee; scoped to one or more markets |
-| `Payment` | Payment against a claim, with status Pending, Completed or Failed; only Completed payments count towards `SettledAmount` |
-| `ClaimHistory` | Append-only audit of meaningful business changes: action, previous value, new value, timestamp, acting user |
-| `Document` | Attachment metadata; file stored on local disk |
-| `Repairer` | Partner organisation |
-| Repairer communication | Basic claim-scoped communication records; exact shape to be defined |
-| `Market` | Six reference rows: currency, locale, config |
+Conventions: `UNIQUEIDENTIFIER` keys, `DECIMAL(18,2)` money, `SMALLINT` enums, `DATETIME2` timestamps (UTC), `DATE` date-only values, `NVARCHAR` text. All constraints are explicitly named. Foreign keys use the default `NO ACTION` (no cascades). Every script can be re-run safely: each table and index is created only if missing.
 
-Planned conventions: `DECIMAL(18,2)` for money, `DATETIME2` for timestamps, `DATE` for date-only values, `NVARCHAR` for text, and indexes driven by the caseload query and filter requirements.
+Not enforced by the database (belongs to Application services, inside a transaction): claim status transitions, approval status, and the cumulative rule that completed payments must not exceed `ApprovedAmount`.
+
+Indexes are deliberately not added on `User.UserType` (small table, low selectivity) or on `ClaimHistory.ActionTakenBy` and `Document.UploadedBy` (no query filters by them, and users are never deleted).
+
+Not implemented (out of this task's scope): repairer communication, market reference data, and a separate repairer organisation table.
 
 ## Setup Instructions
 
-> **Placeholder.** Schema creation and frontend steps will be added as they are implemented.
+> **Placeholder.** Frontend steps will be added as they are implemented.
 
 What works today:
 
@@ -333,7 +348,8 @@ What works today:
 
 - Windows (LocalDB is Windows-only)
 - .NET SDK capable of targeting .NET 8 (verified with SDK 9.0.301)
-- SQL Server: a default instance on `localhost`, or LocalDB (`MSSQLLocalDB`) for Development. Both use Windows authentication. A database named `ProtectYou` must exist; no tables are needed yet.
+- SQL Server: a default instance on `localhost`, or LocalDB (`MSSQLLocalDB`) for Development. Both use Windows authentication. A database named `ProtectYou` must exist.
+- `sqlcmd` (or SSMS / Azure Data Studio) to run the schema scripts.
 - Node.js and Angular CLI (Planned, not yet used)
 
 ### Database connection
@@ -348,11 +364,27 @@ The API reads `ConnectionStrings:DefaultConnection`:
 
 Both committed values use Windows authentication and contain no credentials. Any connection string that needs a password must go in an environment variable or user secrets, never in `appsettings*.json`. The API fails at startup with a clear message if the setting is missing.
 
+### Create the schema
+
+Run the scripts in number order against the `ProtectYou` database. The scripts contain no `USE` statement, so the target database must be selected when running them (`-d ProtectYou`). This example targets LocalDB:
+
+```powershell
+Get-ChildItem database\*.sql | Sort-Object Name | ForEach-Object {
+    sqlcmd -S "(localdb)\MSSQLLocalDB" -E -C -b -d ProtectYou -i $_.FullName
+}
+```
+
 ### Build and test
 
 ```powershell
 dotnet build ProtectYou.sln
 dotnet test ProtectYou.sln
+```
+
+The integration tests need a SQL Server instance. By default they use LocalDB (`(localdb)\MSSQLLocalDB`); set `PROTECTYOU_TEST_SQLSERVER` to a server connection string (without a database) to use another server. Each run creates a uniquely named `ProtectYou_IntegrationTests_<guid>` database, runs the `database/` scripts twice (to prove they are re-runnable) and drops the database at the end. They never touch the `ProtectYou` database. To run only the unit tests:
+
+```powershell
+dotnet test ProtectYou.sln --filter "Category!=Integration"
 ```
 
 ### Run the API
@@ -367,13 +399,15 @@ Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:52
 
 > **Placeholder.** Will be expanded as implementation progresses.
 
-- No business functionality, business endpoints, database schema or frontend yet.
-- No repositories or domain models (entities, enums, constants) yet; they will be added in a later task.
-- **Transaction handling has not run against a real SQL Server.** The unit tests use fake ADO.NET connections and transactions. Integration tests are needed once the schema and repositories exist.
+- No application services, business workflows, business endpoints or frontend yet. Status transitions, approval status and the cumulative payment limit are therefore **not enforced anywhere yet**; only the single-row CHECK constraints are.
+- The schema scripts have been run only against the throwaway integration-test databases. They have **not** yet been run against the `ProtectYou` database itself (see Create the schema).
+- No seed data.
+- Claim list queries (`GetClaimsByAdjusterAsync`, `GetClaimsByStatusAsync`) are not paginated. Server-side pagination, search and filtering will be added with the claim list feature.
+- Database errors surface as `SqlException`, including unique violations (for example a duplicate claim number) that the API should eventually turn into `409`. Outside Development, ASP.NET Core returns a bare `500` with no details, so SQL details do not reach clients, but there is no consistent error response yet.
+- Random `Guid` (`NEWID`-style) clustered primary keys cause index fragmentation at scale. This is acceptable for the assessment's data volumes.
 - The `/health` endpoint has been verified as healthy against LocalDB in Development. The failure response (`503`) has not yet been observed against an unreachable server.
 - The test project uses the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
 - Centralized exception handling middleware is not implemented yet.
-- No optimistic concurrency (`rowversion`) yet.
 - LocalDB-based setup is Windows-only.
 
 ## Assumptions
@@ -385,3 +419,7 @@ Recorded because the brief is deliberately underspecified. These were inferred, 
 - Documents are immutable once attached; corrections mean attaching a new version.
 - Claims are never deleted. `Rejected` and `Settled` are terminal statuses.
 - Concurrent edits by multiple adjusters on one claim are realistic and handled with optimistic concurrency, not last-write-wins.
+- Every foreign key column is `NOT NULL` except `ClaimHistory.ActionTakenBy`, because the approved schema marks only that one as nullable. This means every claim must have an adjuster (`AdjusterId`) when it is created.
+- The numeric values of `PolicyStatus` (Active, Expired, Cancelled), `PaymentStatus` (Pending, Completed, Failed) and `ClaimHistoryField` were not specified and were chosen here. `ClaimStatus` values follow the lifecycle order. Persisted values must never be renumbered.
+- `ClaimHistoryField` covers the claim fields that can change after creation. Payments and documents are recorded in their own tables, not as history entries.
+- Creation timestamps are generated by the database in UTC (`SYSUTCDATETIME()`), not by the application.
