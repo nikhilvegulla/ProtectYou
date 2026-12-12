@@ -1,4 +1,5 @@
 using ProtectYou.API.Extensions;
+using ProtectYou.Application.Extensions;
 using ProtectYou.Infrastructure.Extensions;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -10,6 +11,7 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddApplicationHealthChecks();
 
@@ -30,3 +32,8 @@ app.MapControllers();
 app.MapApplicationHealthChecks();
 
 app.Run();
+
+// Lets WebApplicationFactory<Program> in ProtectYou.API.Tests reference the generated entry point.
+public partial class Program
+{
+}

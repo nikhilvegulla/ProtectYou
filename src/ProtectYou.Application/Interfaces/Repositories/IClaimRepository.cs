@@ -1,3 +1,4 @@
+using ProtectYou.Application.DTOs;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
 
@@ -20,6 +21,12 @@ public interface IClaimRepository
 
     /// <returns>Claims in the given status, newest first.</returns>
     Task<IReadOnlyList<Claim>> GetClaimsByStatusAsync(ClaimStatus status, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns one page of claims matching every supplied filter, ordered by CreatedOn then
+    /// ClaimNumber, both descending. A page past the last one is empty but still reports the totals.
+    /// </summary>
+    Task<PagedResult<ClaimListItem>> SearchAsync(ClaimListCriteria criteria, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Inserts the claim. A new <see cref="Claim.ClaimId"/> is generated when it is empty.

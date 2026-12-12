@@ -1,4 +1,5 @@
 using System.Data;
+using ProtectYou.Application.DTOs;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
 using ProtectYou.Infrastructure.Data;
@@ -71,6 +72,77 @@ public sealed class RepositoryParameterTests
         Assert.Equal(2, connection.RecordedCommands.Count);
         AssertSmallint(connection.RecordedCommands[0], "UserType", (short)UserType.PartnerRepairer);
         AssertSmallint(connection.RecordedCommands[1], "Status", (short)ClaimStatus.Settled);
+    }
+
+    [Fact]
+    public async Task ClaimRepository_Search_SendsTypedFilterAndPagingParameters()
+    {
+        var factory = new FakeConnectionFactory();
+        await using var dbContext = new ProtectYouDbContext(factory);
+        Guid adjusterId = Guid.NewGuid();
+
+        // The fake returns no count, so only the count query runs.
+        PagedResult<ClaimListItem> page = await new ClaimRepository(dbContext, TestMappers.Mapper).SearchAsync(
+            new ClaimListCriteria
+            {
+                AdjusterId = adjusterId,
+                Status = ClaimStatus.Approved,
+                IncidentDateFrom = new DateOnly(2026, 1, 1),
+                IncidentDateTo = new DateOnly(2026, 6, 30),
+                ClaimNumberSearch = "50%_[x]\\",
+                PageNumber = int.MaxValue,
+                PageSize = 100
+            });
+
+        Assert.Empty(page.Items);
+        RecordedCommand command = Assert.Single(Assert.Single(factory.CreatedConnections).RecordedCommands);
+        AssertSmallint(command, "Status", (short)ClaimStatus.Approved);
+        AssertParameter(command, "AdjusterId", DbType.Guid, adjusterId);
+        AssertParameter(command, "IncidentDateFrom", DbType.Date, new DateOnly(2026, 1, 1));
+        AssertParameter(command, "IncidentDateTo", DbType.Date, new DateOnly(2026, 6, 30));
+        AssertParameter(command, "ClaimNumberPattern", DbType.String, @"%50\%\_\[x]\\%");
+        AssertParameter(command, "Offset", DbType.Int64, (long)(int.MaxValue - 1) * 100);
+        AssertParameter(command, "PageSize", DbType.Int32, 100);
+    }
+
+    [Fact]
+    public async Task ClaimRepository_Search_WithoutFilters_SendsTypedNulls()
+    {
+        var factory = new FakeConnectionFactory();
+        await using var dbContext = new ProtectYouDbContext(factory);
+
+        await new ClaimRepository(dbContext, TestMappers.Mapper).SearchAsync(
+            new ClaimListCriteria { PageNumber = 1, PageSize = 10 });
+
+        RecordedCommand command = Assert.Single(Assert.Single(factory.CreatedConnections).RecordedCommands);
+        AssertParameter(command, "AdjusterId", DbType.Guid, null);
+        AssertParameter(command, "Status", DbType.Int16, null);
+        AssertParameter(command, "IncidentDateFrom", DbType.Date, null);
+        AssertParameter(command, "IncidentDateTo", DbType.Date, null);
+        AssertParameter(command, "ClaimNumberPattern", DbType.String, null);
+        AssertParameter(command, "Offset", DbType.Int64, 0L);
+    }
+
+    [Theory]
+    [InlineData("CLM-1", "%CLM-1%")]
+    [InlineData("50%", @"%50\%%")]
+    [InlineData("A_B", @"%A\_B%")]
+    [InlineData("[A]", @"%\[A]%")]
+    [InlineData(@"A\B", @"%A\\B%")]
+    [InlineData(@"\%", @"%\\\%%")]
+    public void ToContainsPattern_EscapesLikeWildcardsAndTheEscapeCharacter(string search, string expected)
+    {
+        Assert.Equal(expected, ClaimRepository.ToContainsPattern(search));
+    }
+
+    private static void AssertParameter(RecordedCommand command, string name, DbType dbType, object? expected)
+    {
+        RecordedParameter parameter = Assert.Single(command.Parameters, candidate =>
+            candidate.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+            || candidate.Name.Equals("@" + name, StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(dbType, parameter.DbType);
+        Assert.Equal(expected ?? DBNull.Value, parameter.Value ?? DBNull.Value);
     }
 
     private static async Task<RecordedCommand> RecordInsertAsync(Func<ProtectYouDbContext, Task> action)

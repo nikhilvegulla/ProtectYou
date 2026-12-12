@@ -1,4 +1,7 @@
+using System.Data;
 using AutoMapper;
+using Dapper;
+using ProtectYou.Application.DTOs;
 using ProtectYou.Application.Interfaces.Repositories;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
@@ -10,6 +13,10 @@ namespace ProtectYou.Infrastructure.Repositories;
 
 public sealed class ClaimRepository : IClaimRepository
 {
+    // Same size for every call so SQL Server reuses one parameter definition; comfortably above
+    // the longest escaped pattern (50 characters, each possibly doubled, plus two wildcards).
+    private const int ClaimNumberPatternSize = 4000;
+
     private readonly ProtectYouDbContext _dbContext;
     private readonly IMapper _mapper;
 
@@ -49,6 +56,58 @@ public sealed class ClaimRepository : IClaimRepository
             ClaimQueries.GetByStatus, new { Status = (short)status }, cancellationToken);
 
         return _mapper.Map<List<Claim>>(rows);
+    }
+
+    public async Task<PagedResult<ClaimListItem>> SearchAsync(
+        ClaimListCriteria criteria,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(criteria);
+
+        DynamicParameters parameters = CreateSearchParameters(criteria);
+
+        int totalCount = await _dbContext.ExecuteScalarAsync<int>(
+            ClaimQueries.CountClaims, parameters, cancellationToken);
+
+        IReadOnlyList<DbClaimListItem> rows = totalCount == 0
+            ? []
+            : await _dbContext.QueryAsync<DbClaimListItem>(ClaimQueries.SearchClaims, parameters, cancellationToken);
+
+        return new PagedResult<ClaimListItem>(
+            _mapper.Map<List<ClaimListItem>>(rows), criteria.PageNumber, criteria.PageSize, totalCount);
+    }
+
+    /// <summary>
+    /// Builds a LIKE "contains" pattern that matches <paramref name="value"/> literally, for use with
+    /// <c>ESCAPE '\'</c>. The escape character itself is escaped first.
+    /// </summary>
+    internal static string ToContainsPattern(string value)
+    {
+        string escaped = value
+            .Replace(@"\", @"\\")
+            .Replace("%", @"\%")
+            .Replace("_", @"\_")
+            .Replace("[", @"\[");
+
+        return $"%{escaped}%";
+    }
+
+    private static DynamicParameters CreateSearchParameters(ClaimListCriteria criteria)
+    {
+        // Explicit types so NULL filters are typed and Status is sent as SMALLINT, not INT.
+        var parameters = new DynamicParameters();
+        parameters.Add("AdjusterId", criteria.AdjusterId, DbType.Guid);
+        parameters.Add("Status", criteria.Status is { } status ? (short)status : null, DbType.Int16);
+        parameters.Add("IncidentDateFrom", criteria.IncidentDateFrom, DbType.Date);
+        parameters.Add("IncidentDateTo", criteria.IncidentDateTo, DbType.Date);
+        parameters.Add(
+            "ClaimNumberPattern",
+            criteria.ClaimNumberSearch is null ? null : ToContainsPattern(criteria.ClaimNumberSearch),
+            DbType.String,
+            size: ClaimNumberPatternSize);
+        parameters.Add("Offset", criteria.Offset, DbType.Int64);
+        parameters.Add("PageSize", criteria.PageSize, DbType.Int32);
+        return parameters;
     }
 
     public async Task CreateAsync(Claim claim, CancellationToken cancellationToken = default)

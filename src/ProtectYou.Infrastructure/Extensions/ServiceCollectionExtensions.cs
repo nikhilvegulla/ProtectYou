@@ -28,7 +28,9 @@ public static class ServiceCollectionExtensions
         // Stateless: holds only the connection string and creates a new connection per call.
         services.AddSingleton<IDbConnectionFactory>(new SqlConnectionFactory(connectionString));
 
-        // Singleton mapper. A second call is ignored once IMapper is registered.
+        // The mapping configuration is a singleton; IMapper is a transient wrapper over it.
+        // AutoMapper 15 resolves ILoggerFactory from DI (the ASP.NET Core host provides it).
+        // A second call is ignored once IMapper is registered.
         services.AddAutoMapper(_ => { }, typeof(DatabaseMappingProfile));
 
         // Scoped so every repository and the unit of work in a request share one context,

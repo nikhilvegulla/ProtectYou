@@ -1,4 +1,5 @@
 using AutoMapper;
+using ProtectYou.Application.DTOs;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
 using ProtectYou.Infrastructure.Models;
@@ -6,7 +7,8 @@ using ProtectYou.Infrastructure.Models;
 namespace ProtectYou.Infrastructure.Mapping;
 
 /// <summary>
-/// Maps Core entities to database rows and back. Enums are stored as their SMALLINT values.
+/// Maps Core entities to database rows and back, and database rows to read-only Application DTOs.
+/// Enums are stored as their SMALLINT values.
 /// </summary>
 public sealed class DatabaseMappingProfile : Profile
 {
@@ -25,6 +27,9 @@ public sealed class DatabaseMappingProfile : Profile
         CreateMap<Claim, DbClaim>()
             .ForMember(dest => dest.Status, opt => opt.MapFrom(src => (short)src.Status));
         CreateMap<DbClaim, Claim>()
+            .ForMember(dest => dest.Status, opt => opt.MapFrom(src => (ClaimStatus)src.Status));
+
+        CreateMap<DbClaimListItem, ClaimListItem>()
             .ForMember(dest => dest.Status, opt => opt.MapFrom(src => (ClaimStatus)src.Status));
 
         CreateMap<ClaimHistory, DbClaimHistory>()

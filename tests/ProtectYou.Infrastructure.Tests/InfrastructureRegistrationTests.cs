@@ -3,6 +3,8 @@ using AutoMapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using ProtectYou.Application.Interfaces;
 using ProtectYou.Application.Interfaces.Repositories;
 using ProtectYou.Infrastructure.Data;
@@ -56,22 +58,26 @@ public sealed class InfrastructureRegistrationTests
             typeof(IClaimRepository),
             typeof(IClaimHistoryRepository),
             typeof(IClaimPaymentRepository),
-            typeof(IDocumentRepository),
-            typeof(IMapper)
+            typeof(IDocumentRepository)
         ];
 
         foreach (Type serviceType in scopedServices)
         {
             ServiceDescriptor descriptor = Assert.Single(services, d => d.ServiceType == serviceType);
-            ServiceLifetime expected = serviceType == typeof(IMapper)
-                ? ServiceLifetime.Singleton
-                : ServiceLifetime.Scoped;
-            Assert.Equal(expected, descriptor.Lifetime);
+            Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
         }
 
         Assert.Equal(
             ServiceLifetime.Singleton,
             Assert.Single(services, d => d.ServiceType == typeof(IDbConnectionFactory)).Lifetime);
+
+        // AutoMapper builds the (expensive) configuration once; IMapper is a cheap transient wrapper over it.
+        Assert.Equal(
+            ServiceLifetime.Singleton,
+            Assert.Single(services, d => d.ServiceType == typeof(AutoMapper.IConfigurationProvider)).Lifetime);
+        Assert.Equal(
+            ServiceLifetime.Transient,
+            Assert.Single(services, d => d.ServiceType == typeof(IMapper)).Lifetime);
     }
 
     [Fact]
@@ -171,7 +177,10 @@ public sealed class InfrastructureRegistrationTests
             })
             .Build();
 
-        IServiceCollection services = new ServiceCollection().AddInfrastructure(configuration);
+        // AutoMapper 15 resolves ILoggerFactory from DI; the ASP.NET Core host registers one.
+        IServiceCollection services = new ServiceCollection()
+            .AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance)
+            .AddInfrastructure(configuration);
 
         if (connectionFactoryOverride is not null)
         {

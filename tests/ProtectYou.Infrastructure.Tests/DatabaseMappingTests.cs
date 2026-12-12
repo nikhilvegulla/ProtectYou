@@ -1,3 +1,4 @@
+using ProtectYou.Application.DTOs;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
 using ProtectYou.Infrastructure.Models;
@@ -105,6 +106,39 @@ public sealed class DatabaseMappingTests
         Assert.Null(mapped.UpdatedOn);
         Assert.Null(mapped.RepairerEstimateAmount);
         Assert.Equal(rowVersion, mapped.RowVersion);
+    }
+
+    [Fact]
+    public void ClaimListItem_MapsEveryColumn_AndConvertsSmallintStatus()
+    {
+        var row = new DbClaimListItem
+        {
+            ClaimId = Guid.NewGuid(),
+            ClaimNumber = "CLM-1",
+            Status = (short)ClaimStatus.PendingInformation,
+            ClaimedAmount = 2_500.75m,
+            PolicyId = Guid.NewGuid(),
+            IncidentDate = new DateOnly(2026, 11, 3),
+            CreatedOn = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc),
+            AdjusterId = Guid.NewGuid(),
+            ClaimedBy = Guid.NewGuid(),
+            EstimatedLiability = 2_000m,
+            ApprovedAmount = null
+        };
+
+        ClaimListItem item = TestMappers.Mapper.Map<ClaimListItem>(row);
+
+        Assert.Equal(ClaimStatus.PendingInformation, item.Status);
+        Assert.Equal(row.ClaimId, item.ClaimId);
+        Assert.Equal(row.ClaimNumber, item.ClaimNumber);
+        Assert.Equal(row.ClaimedAmount, item.ClaimedAmount);
+        Assert.Equal(row.PolicyId, item.PolicyId);
+        Assert.Equal(row.IncidentDate, item.IncidentDate);
+        Assert.Equal(row.CreatedOn, item.CreatedOn);
+        Assert.Equal(row.AdjusterId, item.AdjusterId);
+        Assert.Equal(row.ClaimedBy, item.ClaimedBy);
+        Assert.Equal(row.EstimatedLiability, item.EstimatedLiability);
+        Assert.Null(item.ApprovedAmount);
     }
 
     [Fact]

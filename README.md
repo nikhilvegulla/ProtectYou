@@ -4,7 +4,7 @@ A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-f
 
 **Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
-> **Status: Database layer in place.** The .NET solution builds. SQL scripts for six tables, Core entities and enums, Dapper repositories and a Unit of Work that exposes them are implemented and tested against SQL Server (LocalDB), with a `/health` endpoint. No application services, business workflows, business API endpoints or frontend exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+> **Status: Milestone 1 — Claims Listing API in place.** The .NET solution builds. SQL scripts for six tables, Core entities and enums, Dapper repositories and a Unit of Work are implemented and tested against SQL Server (LocalDB), with a `/health` endpoint. The first business endpoint, `GET /api/v1/claims` (filtering, server-side pagination, fixed newest-first sort), is implemented end to end with an Application service and validator, and covered by unit, SQL Server integration and HTTP tests. No other business endpoints, status workflows, financial rules or frontend exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
 ---
 
@@ -45,13 +45,13 @@ ProtectYou Insurance processes **motor and property claims across six markets**.
 | Layer | Technology | Status |
 |---|---|---|
 | Runtime / target framework | .NET 8 (`net8.0`) | In place |
-| Web API | ASP.NET Core Web API (controllers) | In place (only `/health` so far) |
+| Web API | ASP.NET Core Web API (controllers) | In place: `/health`, `GET /api/v1/claims` |
 | API documentation | Swashbuckle.AspNetCore 6.6.2 (Swagger / OpenAPI) | In place |
 | Data access | Dapper 2.1.100, AutoMapper 15.1.4 | In place: `ProtectYouDbContext`, database models, six repositories and Unit of Work |
 | SQL Server driver | Microsoft.Data.SqlClient 7.1.2 | In place: connection factory |
-| Configuration / DI / health checks | Microsoft.Extensions.Configuration.Abstractions 8.0.0, DependencyInjection.Abstractions 8.0.2, Diagnostics.HealthChecks.Abstractions 8.0.34 | In place (Infrastructure) |
-| Tests | xUnit 2.5.3, Microsoft.NET.Test.Sdk 17.8.0 | In place (unit tests, no database) |
-| Database | SQL Server (`localhost` by default, LocalDB in Development) | No schema yet |
+| Configuration / DI / health checks | Microsoft.Extensions.Configuration.Abstractions 8.0.0, DependencyInjection.Abstractions 8.0.2, Diagnostics.HealthChecks.Abstractions 8.0.34 | In place (Infrastructure). Application references only DependencyInjection.Abstractions 8.0.2, for `AddApplication()` |
+| Tests | xUnit 2.5.3, Microsoft.NET.Test.Sdk 17.8.0, Microsoft.AspNetCore.Mvc.Testing 8.0.34 (API tests only) | In place: Application unit tests, Infrastructure unit and SQL Server integration tests, API tests with `WebApplicationFactory` |
+| Database | SQL Server (`localhost` by default, LocalDB in Development) | Schema scripts in `database/` |
 | Frontend | Angular 19 | Planned |
 
 ### Why ASP.NET Core
@@ -99,17 +99,18 @@ ProtectYou/
 │   └── AI-WORKING-JOURNAL.md
 ├── src/
 │   ├── ProtectYou.API/
-│   │   ├── Controllers/
+│   │   ├── Controllers/           ClaimsController (GET /api/v1/claims)
 │   │   ├── Middleware/
 │   │   ├── Extensions/            HealthCheckExtensions.cs
-│   │   └── Program.cs
+│   │   └── Program.cs             Composition root; also declares `public partial class Program` for tests
 │   ├── ProtectYou.Application/
 │   │   ├── Interfaces/            IUnitOfWork
 │   │   │   └── Repositories/      IUserRepository, IPolicyRepository, IClaimRepository,
 │   │   │                          IClaimHistoryRepository, IClaimPaymentRepository, IDocumentRepository
-│   │   ├── Services/
-│   │   ├── DTOs/
-│   │   └── Validators/
+│   │   ├── Services/              IClaimService, ClaimService
+│   │   ├── DTOs/                  ClaimListQuery, ClaimListCriteria, ClaimListItem, PagedResult<T>, ServiceResult<T>
+│   │   ├── Validators/            ClaimListQueryValidator
+│   │   └── Extensions/            ServiceCollectionExtensions (AddApplication)
 │   ├── ProtectYou.Core/
 │   │   ├── Entities/              User, Policy, Claim, ClaimHistory, ClaimPayment, Document
 │   │   ├── Enums/                 UserType, PolicyStatus, ClaimStatus, PaymentStatus, ClaimHistoryField
@@ -117,17 +118,19 @@ ProtectYou/
 │   └── ProtectYou.Infrastructure/
 │       ├── Data/                  IDbConnectionFactory, SqlConnectionFactory, ProtectYouDbContext, DatabaseHealthCheck
 │       ├── Models/                Internal row types: DbUser, DbPolicy, DbClaim, DbClaimHistory,
-│       │                          DbClaimPayment, DbDocument
-│       ├── Mapping/               DatabaseMappingProfile (Core entity ↔ Db model, enums as SMALLINT)
+│       │                          DbClaimPayment, DbDocument, DbClaimListItem (claim-list projection)
+│       ├── Mapping/               DatabaseMappingProfile (Core entity ↔ Db model, Db row → list DTO, enums as SMALLINT)
 │       ├── Queries/               SQL text as constants: UserQueries, PolicyQueries, ClaimQueries,
 │       │                          ClaimHistoryQueries, ClaimPaymentQueries, DocumentQueries
 │       ├── Repositories/          Dapper implementations of the six repository interfaces
 │       ├── UnitOfWork/            UnitOfWork
 │       └── Extensions/            ServiceCollectionExtensions (AddInfrastructure)
 └── tests/
-    └── ProtectYou.Infrastructure.Tests/
-        ├── Fakes/                 In-memory ADO.NET fakes for unit tests
-        └── Integration/           SQL Server tests (schema, repositories, Unit of Work)
+    ├── ProtectYou.Application.Tests/  Validator, ClaimService, PagedResult and AddApplication tests (no database)
+    ├── ProtectYou.Infrastructure.Tests/
+    │   ├── Fakes/                 In-memory ADO.NET fakes for unit tests
+    │   └── Integration/           SQL Server tests (schema, repositories, Unit of Work, claim search)
+    └── ProtectYou.API.Tests/          WebApplicationFactory tests for GET /api/v1/claims (fake repository, no database)
 ```
 
 The `ProtectYou/` folder at the root holds the original Visual Studio Web API template project. It is no longer part of the solution and can be deleted.
@@ -157,7 +160,9 @@ ProtectYou.API ──────────► ProtectYou.Application ──�
 | **ProtectYou.Application** | Use-case layer: service interfaces and implementations, DTOs, validators, application-level workflows. Defines repository interfaces that Infrastructure implements. |
 | **ProtectYou.Core** | Domain: entities, enums, domain constants and domain-level business rules (e.g. the claim status state machine). Has no project or infrastructure dependencies. |
 | **ProtectYou.Infrastructure** | SQL Server integration: connection factory, Dapper repository implementations and DI registration for data access. |
-| **ProtectYou.Infrastructure.Tests** | xUnit tests. Unit tests cover `ProtectYouDbContext`, AutoMapper configuration, the Unit of Work and DI registration with in-memory fake ADO.NET objects. Integration tests (trait `Category=Integration`) create a throwaway SQL Server database, run the `database/` scripts and test the schema, every repository and Unit of Work transactions. |
+| **ProtectYou.Application.Tests** | xUnit unit tests for `ClaimListQueryValidator`, `ClaimService` (criteria mapping, trimming, validation short-circuit, cancellation-token propagation, `int.MaxValue` page offset), `PagedResult<T>` and `AddApplication()`. Uses a hand-written fake `IClaimRepository`; no mocking library. |
+| **ProtectYou.Infrastructure.Tests** | xUnit tests. Unit tests cover `ProtectYouDbContext`, AutoMapper configuration, the Unit of Work, DI registration and repository SQL parameters (including the claim-search parameters and LIKE escaping) with in-memory fake ADO.NET objects. Integration tests (trait `Category=Integration`) create a throwaway SQL Server database, run the `database/` scripts and test the schema, every repository, Unit of Work transactions and claim search. |
+| **ProtectYou.API.Tests** | xUnit tests that host the real API pipeline with `WebApplicationFactory<Program>`, replacing only `IClaimRepository` with a recording fake. They cover `GET /api/v1/claims` routing, query binding, `200` responses, `400` `ValidationProblemDetails` and cancellation-token flow. No database is used. |
 
 ### Data access
 
@@ -165,8 +170,8 @@ ProtectYou.API ──────────► ProtectYou.Application ──�
 |---|---|---|---|
 | `IDbConnectionFactory` / `SqlConnectionFactory` | Infrastructure `Data/` | Singleton | Creates a **new, unopened** `SqlConnection` on every call. Holds only the connection string; never holds an open connection. |
 | `ProtectYouDbContext` | Infrastructure `Data/` | Scoped | Lightweight connection and transaction context (no change tracking). Exposes Dapper wrappers (`QueryAsync`, `QuerySingleOrDefaultAsync`, `QuerySingleAsync`, `ExecuteScalarAsync`, `ExecuteAsync`) that open the scope's connection when needed and attach the active transaction and cancellation token, so repositories never handle connections. Owns the scope's single connection, created and opened on first use, and is the **only** place transactions are begun, committed and rolled back. Rejects nested transactions. Commit or rollback always ends the transaction, even on failure. Throws instead of reopening if the connection is lost during a transaction. Throws `ObjectDisposedException` after disposal. Disposes the transaction (an uncommitted one rolls back) and the connection at the end of the scope. |
-| `DatabaseMappingProfile` | Infrastructure `Mapping/` | Singleton (`IMapper`) | AutoMapper profile. Maps each Core entity to its internal `Db` row model and back. Enum properties are explicitly cast to and from `short`, so SMALLINT columns never store enum names. Registered once by `AddAutoMapper`. |
-| Repositories (`User`, `Policy`, `Claim`, `ClaimHistory`, `ClaimPayment`, `Document`) | Interfaces in Application `Interfaces/Repositories/`, implementations in Infrastructure `Repositories/` | Scoped | Map a Core entity to its `Db` model, pass that model to Dapper, and map rows back to Core entities. Repository interfaces still return Core entities. The SQL text lives in one internal static class per table in Infrastructure `Queries/`. Commands run through the context's Dapper wrappers, so they share the scope's connection and active transaction. Persistence only; business rules belong in Application services. |
+| `DatabaseMappingProfile` | Infrastructure `Mapping/` | Configuration singleton; `IMapper` transient | AutoMapper profile. Maps each Core entity to its internal `Db` row model and back, and the internal `DbClaimListItem` row to the Application `ClaimListItem` DTO. Enum properties are explicitly cast to and from `short`, so SMALLINT columns never store enum names. Registered once by `AddAutoMapper`, which builds the mapping configuration once (singleton `IConfigurationProvider`) and registers `IMapper` as a cheap transient wrapper over it. AutoMapper 15 resolves `ILoggerFactory` from DI; the ASP.NET Core host provides it, and tests that build a bare `ServiceCollection` register `NullLoggerFactory`. |
+| Repositories (`User`, `Policy`, `Claim`, `ClaimHistory`, `ClaimPayment`, `Document`) | Interfaces in Application `Interfaces/Repositories/`, implementations in Infrastructure `Repositories/` | Scoped | Map a Core entity to its `Db` model, pass that model to Dapper, and map rows back to Core entities. Repository interfaces return Core entities, except `IClaimRepository.SearchAsync`, which returns a `PagedResult<ClaimListItem>` read model. The SQL text lives in one internal static class per table in Infrastructure `Queries/`. Commands run through the context's Dapper wrappers, so they share the scope's connection and active transaction. Persistence only; business rules belong in Application services. |
 | `IUnitOfWork` / `UnitOfWork` | Interface in Application, implementation in Infrastructure `UnitOfWork/` | Scoped | The Application layer's entry point for transactional work. Exposes the six repositories (`Users`, `Policies`, `Claims`, `ClaimHistory`, `ClaimPayments`, `Documents`) and `BeginTransactionAsync`, `CommitAsync`, `RollbackAsync` and `HasActiveTransaction`, delegating to `ProtectYouDbContext`. Throws `InvalidOperationException` when beginning twice, or when committing or rolling back with no active transaction. |
 | `DatabaseHealthCheck` | Infrastructure `Data/` | Per check | Opens its own connection and runs `SELECT 1;`. |
 
@@ -206,12 +211,12 @@ catch
 
 ## Planned Functional Modules
 
-All modules below are **(Planned)**. None are implemented yet.
+All modules below are **(Planned)** except claim listing, whose backend API is implemented (see API Documentation). No frontend exists yet.
 
 | Module | Capability |
 |---|---|
 | **Claims dashboard** | Overview of the adjuster's workload |
-| **Claim listing** | Search, filtering and server-side pagination of claims |
+| **Claim listing** | Search, filtering and server-side pagination of claims. **Backend implemented:** `GET /api/v1/claims` |
 | **Claim details** | Full view of a single claim |
 | **Claim status updates** | Move a claim through the validated lifecycle below |
 | **Financial assessment and approval** | Record estimated liability and approve amounts |
@@ -298,21 +303,59 @@ Other simplifications:
 
 ## API Documentation
 
-> **Placeholder.** No business endpoints are implemented yet.
-
 ### Implemented
 
 | Method | Path | Purpose | Responses |
 |---|---|---|---|
 | GET | `/health` | Database connectivity check (runs `SELECT 1;` with Dapper) | `200` when healthy, `503` when unhealthy |
+| GET | `/api/v1/claims` | Paged, filtered claim list, newest first | `200` page, `400` `ValidationProblemDetails` |
 
-Example body:
+`/health` example body:
 
 ```json
 { "status": "Healthy", "checks": [ { "name": "database", "status": "Healthy", "description": "Database connection succeeded." } ] }
 ```
 
 When the check fails, the description is the fixed text `Database connection failed.`. The exception is not included in the response.
+
+### `GET /api/v1/claims`
+
+All query parameters are optional and filters are combined with AND.
+
+| Parameter | Type | Default | Rule |
+|---|---|---|---|
+| `adjusterId` | GUID | none | Must not be the empty GUID. **Development filter only, not authorization** (see below). |
+| `claimStatus` | `ClaimStatus` name (`UnderReview`) or number (`2`) | none | Must be a defined status (1–8). |
+| `incidentDateFrom` | date `yyyy-MM-dd` | none | Inclusive. |
+| `incidentDateTo` | date `yyyy-MM-dd` | none | Inclusive. Must be on or after `incidentDateFrom` when both are given. |
+| `claimNumber` | string | none | Trimmed; blank means no search. At most 50 characters after trimming. Matches anywhere in the claim number. `%`, `_`, `[` and `\` are matched literally, not as wildcards. Case sensitivity follows the database collation. |
+| `pageNumber` | int | `1` | 1 or greater. A page past the end returns no items but still reports the totals. |
+| `pageSize` | int | `10` | 1 to 100. |
+
+Sort order is fixed: `CreatedOn` descending, then `ClaimNumber` descending as a tie-breaker. It is not configurable.
+
+**`adjusterId` is not a security boundary.** Authentication and authorization are out of scope for the MVP, so the client supplies `adjusterId` and any caller can list any adjuster's claims, or all claims by omitting it. It exists so the frontend can show "my caseload" during development. When authentication is added, the adjuster must come from the authenticated identity instead.
+
+`200` response:
+
+```json
+{
+  "items": [
+    {
+      "claimId": "…", "claimNumber": "CLM-0001", "status": 2, "claimedAmount": 2500.75,
+      "policyId": "…", "incidentDate": "2026-11-03", "createdOn": "2026-12-01T09:00:00Z",
+      "adjusterId": "…", "claimedBy": "…", "estimatedLiability": 2000.00, "approvedAmount": null
+    }
+  ],
+  "pageNumber": 1, "pageSize": 10, "totalCount": 11, "totalPages": 2
+}
+```
+
+`status` is serialized as the numeric `ClaimStatus` value (ASP.NET Core's default enum serialization). `totalPages` is `0` when nothing matches.
+
+`400` response: an RFC 7807 `ValidationProblemDetails` (`application/problem+json`) whose `errors` are keyed by parameter name, for example `{ "errors": { "PageSize": ["PageSize must be between 1 and 100."] } }`. Values that cannot be parsed at all (for example `pageNumber=abc` or `claimStatus=NotAStatus`) are rejected by ASP.NET Core model binding with the same response shape before the service runs.
+
+How it works: `ClaimsController` only binds the query and translates the service result into `200` or `400`. `ClaimService` validates the query with `ClaimListQueryValidator`, normalises it into `ClaimListCriteria` (the repository never sees the HTTP query DTO) and calls `IClaimRepository.SearchAsync`. The repository runs two parameterized Dapper queries from `ClaimQueries`, `CountClaims` and `SearchClaims`. Both share one `WHERE` fragment in which a `NULL` parameter disables its filter, and both use `OPTION (RECOMPILE)` so each call gets a plan for the filters actually supplied. Parameters are built with `DynamicParameters` and explicit types: `Status` as `SMALLINT`, dates as `DATE`, `Offset` as `BIGINT`. The offset is computed as `((long)pageNumber - 1) * pageSize`, so `pageNumber=2147483647` cannot overflow. The claim-number search is escaped (`\` first, then `%`, `_`, `[`) and matched with `LIKE … ESCAPE '\'`. The page query is skipped when the count is zero. The request's `CancellationToken` is passed through the controller, service, repository and Dapper.
 
 ### Planned contract
 
@@ -322,6 +365,7 @@ When the check fails, the description is the fixed text `Database connection fai
 - Server-side pagination, search and filtering on `/claims`.
 - DTOs only; database entities are never exposed directly.
 - Status codes: `400` invalid request, `404` not found, `409` business rule or state conflict (e.g. an illegal transition), `500` unexpected error.
+- Application services return `ServiceResult<T>` (a value or validation errors keyed by field) rather than throwing for invalid input; controllers map it to `200`/`400`. `GET /api/v1/claims` already follows this.
 - Errors as RFC 7807 `ProblemDetails`.
 - OpenAPI document served by Swagger UI at `/swagger` in Development.
 
@@ -389,6 +433,10 @@ dotnet build ProtectYou.sln
 dotnet test ProtectYou.sln
 ```
 
+The solution has three test projects: `ProtectYou.Application.Tests` and `ProtectYou.API.Tests` need no database; `ProtectYou.Infrastructure.Tests` contains both unit tests and SQL Server integration tests.
+
+If an API instance is already running from `src/ProtectYou.API/bin`, `dotnet build` fails with `MSB3027`/`MSB3021` because the DLLs are locked. Stop that instance, or build to a separate output folder with `--artifacts-path`, for example `dotnet build ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts` followed by `dotnet test ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts --no-build`.
+
 The integration tests need a SQL Server instance. By default they use LocalDB (`(localdb)\MSSQLLocalDB`); set `PROTECTYOU_TEST_SQLSERVER` to a server connection string (without a database) to use another server. Each run creates a uniquely named `ProtectYou_IntegrationTests_<guid>` database, runs the `database/` scripts twice (to prove they are re-runnable) and drops the database at the end. They never touch the `ProtectYou` database. To run only the unit tests:
 
 ```powershell
@@ -401,20 +449,24 @@ dotnet test ProtectYou.sln --filter "Category!=Integration"
 dotnet run --project src/ProtectYou.API --launch-profile https
 ```
 
-Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`.
+Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`. Claim list: `GET /api/v1/claims?pageNumber=1&pageSize=10`. The claim list needs the schema to exist in the configured database. There is no seed data, so it returns an empty page until claims are inserted.
 
 ## Known Limitations
 
 > **Placeholder.** Will be expanded as implementation progresses.
 
-- No application services, business workflows, business endpoints or frontend yet. Status transitions, approval status and the cumulative payment limit are therefore **not enforced anywhere yet**; only the single-row CHECK constraints are.
+- The only business endpoint is `GET /api/v1/claims`. There are no write workflows or frontend yet. Status transitions, approval status and the cumulative payment limit are therefore **not enforced anywhere yet**; only the single-row CHECK constraints are.
+- `adjusterId` on `GET /api/v1/claims` is a client-supplied development filter, not authorization. Any caller can list every claim. See the endpoint documentation.
+- `GET /api/v1/claims` has been verified with automated tests: SQL Server integration tests for the repository and `WebApplicationFactory` tests (with a fake repository) for the HTTP layer. It has **not** been exercised manually against the `ProtectYou` database, which has no schema applied yet.
+- The claim list's sort order is fixed and cannot be changed by the client. `ClaimStatus` is serialized as a number, not a name.
+- `OPTION (RECOMPILE)` on the two claim-list queries trades a small compile cost per call for plans that fit the supplied filters. This has not been measured at volume.
 - The schema scripts have been run only against the throwaway integration-test databases. They have **not** yet been run against the `ProtectYou` database itself (see Create the schema).
 - No seed data.
-- Claim list queries (`GetClaimsByAdjusterAsync`, `GetClaimsByStatusAsync`) are not paginated. Server-side pagination, search and filtering will be added with the claim list feature.
+- The older repository list methods `GetClaimsByAdjusterAsync` and `GetClaimsByStatusAsync` are still unbounded (not paginated) and were deliberately left unchanged. The claim list endpoint uses the paginated `SearchAsync` instead.
 - Database errors surface as `SqlException`, including unique violations (for example a duplicate claim number) that the API should eventually turn into `409`. Outside Development, ASP.NET Core returns a bare `500` with no details, so SQL details do not reach clients, but there is no consistent error response yet.
 - Random `Guid` (`NEWID`-style) clustered primary keys cause index fragmentation at scale. This is acceptable for the assessment's data volumes.
 - The `/health` endpoint has been verified as healthy against LocalDB in Development. The failure response (`503`) has not yet been observed against an unreachable server.
-- The test project uses the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
+- The test projects use the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
 - Centralized exception handling middleware is not implemented yet.
 - LocalDB-based setup is Windows-only.
 

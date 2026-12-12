@@ -3,6 +3,8 @@ using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using ProtectYou.Core.Enums;
 using ProtectYou.Infrastructure.Data;
 using ProtectYou.Infrastructure.Extensions;
@@ -79,7 +81,9 @@ public sealed class SqlServerDatabaseFixture : IAsyncLifetime
             })
             .Build();
 
+        // AutoMapper 15 resolves ILoggerFactory from DI; the ASP.NET Core host registers one.
         return new ServiceCollection()
+            .AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance)
             .AddInfrastructure(configuration)
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
@@ -89,6 +93,13 @@ public sealed class SqlServerDatabaseFixture : IAsyncLifetime
     {
         await using var connection = new SqlConnection(ConnectionString);
         return (await connection.QueryAsync<T>(sql, parameters)).AsList();
+    }
+
+    /// <summary>Runs a command on a separate, auto-committed connection (outside any unit of work).</summary>
+    public async Task<int> ExecuteAsync(string sql, object? parameters = null)
+    {
+        await using var connection = new SqlConnection(ConnectionString);
+        return await connection.ExecuteAsync(sql, parameters);
     }
 
     public async Task<Guid> InsertUserAsync(UserType userType)
