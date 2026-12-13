@@ -17,6 +17,9 @@ public sealed class ClaimHistory
 
     public string? NewValue { get; set; }
 
+    /// <summary>Optional explanation supplied by the acting user.</summary>
+    public string? Reason { get; set; }
+
     /// <summary>UTC. Set by the database when the entry is created.</summary>
     public DateTime ActionTakenOn { get; set; }
 }

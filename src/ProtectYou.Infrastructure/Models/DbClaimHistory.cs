@@ -15,5 +15,7 @@ internal sealed class DbClaimHistory
 
     public string? NewValue { get; set; }
 
+    public string? Reason { get; set; }
+
     public DateTime ActionTakenOn { get; set; }
 }
