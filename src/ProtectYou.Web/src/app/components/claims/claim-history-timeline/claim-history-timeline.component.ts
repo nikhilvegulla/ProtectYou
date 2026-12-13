@@ -32,19 +32,18 @@ const AMOUNT = /^-?\d+(\.\d+)?$/;
 const paymentStatusLabel = new PaymentStatusLabelPipe();
 
 /**
- * Builds the timeline from the API's history (newest first), oldest first. Entries with the same timestamp keep
- * the reverse of the API's order, so the result is stable for one response. Values are interpreted from what the
+ * Builds the timeline from the API's history, newest first. Entries with the same timestamp keep the API's order,
+ * so the result is stable for one response. Values are interpreted from what the
  * backend writes: status and payment-status names, invariant amounts (`7000.00`) and user IDs.
  */
 export function buildClaimTimeline(
   history: readonly ClaimHistoryItemDto[],
   participants: ClaimParticipants
 ): readonly ClaimTimelineEntry[] {
-  return [...history]
-    .reverse()
+  return history
     .map((item) => toEntry(item, participants))
     .map((entry, index) => ({ entry, index }))
-    .sort((left, right) => compareTimes(left.entry.at, right.entry.at) || left.index - right.index)
+    .sort((left, right) => compareNewestFirst(left.entry.at, right.entry.at) || left.index - right.index)
     .map(({ entry }) => entry);
 }
 
@@ -128,16 +127,16 @@ function toPaymentStatusLabel(value: string | null): string | null {
   return status === undefined ? value : paymentStatusLabel.transform(status);
 }
 
-/** Unreadable timestamps sort last. */
-function compareTimes(left: Date | null, right: Date | null): number {
+/** Newest first; unreadable timestamps sort last. */
+function compareNewestFirst(left: Date | null, right: Date | null): number {
   if (left === null || right === null) {
     return left === right ? 0 : left === null ? 1 : -1;
   }
 
-  return left.getTime() - right.getTime();
+  return right.getTime() - left.getTime();
 }
 
-/** A claim's audit history as a readable timeline, oldest first. */
+/** A claim's audit history as a readable timeline, newest first. */
 @Component({
   selector: 'app-claim-history-timeline',
   imports: [DatePipe, MoneyPipe, ClaimStatusBadgeComponent],

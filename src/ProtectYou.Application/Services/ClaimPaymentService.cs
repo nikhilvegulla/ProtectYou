@@ -167,6 +167,13 @@ public sealed class ClaimPaymentService : IClaimPaymentService
         PaymentStatus paymentStatus = request.PaymentStatus!.Value;
         bool completed = paymentStatus == PaymentStatus.Completed;
 
+        // No single payment may exceed the approved amount, whatever its status: a larger pending payment could never
+        // be completed, and a larger failed one is not a payment that could have been made.
+        if (amount > approvedAmount)
+        {
+            return ServiceResult<RecordPaymentResult>.Conflict(ClaimErrors.PaymentAboveApprovedAmount(amount, approvedAmount));
+        }
+
         // Pending and failed payments do not count towards the settled amount, so only a completed payment
         // can breach the approved amount.
         if (completed && settledBefore + amount > approvedAmount)

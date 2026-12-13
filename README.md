@@ -4,7 +4,7 @@ A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-f
 
 **Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
-> **Status: backend Milestone 3 complete; frontend caseload, claim details and claim workflow actions in place.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change) and history, with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, typed API services, error interceptor the **claims caseload** (overview counts, filters, server-side paginated table) and a **claim details** page with the status change, financial assessment and approval actions; payment screens are not built yet. Documents, repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+> **Status: backend Milestone 3 complete; frontend caseload, claim details, claim workflow actions and payments in place.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change) and history, with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, typed API services, error interceptor the **claims caseload** (overview counts, filters, server-side paginated table) and a **claim details** page with the status change, financial assessment, approval and payment actions (record a payment, mark a pending payment completed or failed). Documents, repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
 ---
 
@@ -196,7 +196,7 @@ The first frontend feature (`/claims`, the landing page) is the adjuster's daily
 |---|---|
 | Overview cards | All claims; Awaiting triage (Submitted); Under review (UnderReview); Pending information (PendingInformation); Awaiting settlement (Approved, PartiallyApproved, PartiallySettled); Closed (Settled, Rejected). Every status belongs to exactly one stage. The counts come from one `GET /api/v1/claims/status-counts` request, so they cover the whole filtered dataset, not the visible page; grouped cards add real per-status counts. Counts follow the claim-number and incident-date filters but not the status filter, so every stage stays visible. The three single-status cards filter the list (back to page 1); the selected card is highlighted, marked `aria-pressed` and labelled "Filtering · select to clear", and selecting it again clears the filter. Grouped cards are not clickable because the API filters by one status. |
 | Filters | Claim number search (contains, trimmed, at most 50 characters), status, incident date from/to. Applied automatically 300 ms after the last change; a "to" date before the "from" date is flagged and not applied. "Clear filters" resets them. |
-| Table | Focused on identifying claims and prioritising work: claim number and opened date, claimant, policy number and currency, incident date, adjuster, status badge (text plus colour), claimed amount and estimated liability (both in the policy's currency, which comes from `Policy.CurrencyCode` and is reliable), and a View link to `/claims/{claimId}`. Approved amount, repairer estimate, total paid and remaining approved balance are deliberately not in the caseload; they belong on the claim details page, and `GET /api/v1/claims/{claimId}` already returns them (`approvedAmount`, `repairerEstimateAmount`, `paymentSummary.settledAmount`, `paymentSummary.remainingAmount`). The list API still returns `approvedAmount`, unchanged. Amount columns are right-aligned with tabular digits and fixed widths; the name columns take the remaining width. Order is the API's fixed order, newest first. |
+| Table | Focused on identifying claims and prioritising work: claim number and opened date, claimant, policy number and currency, incident date, adjuster, status badge (text plus colour; Settled is solid dark green so finished claims stand out), claimed amount and estimated liability (both in the policy's currency, which comes from `Policy.CurrencyCode` and is reliable), and a View link to `/claims/{claimId}`. Approved amount, repairer estimate, total paid and remaining approved balance are deliberately not in the caseload; they belong on the claim details page, and `GET /api/v1/claims/{claimId}` already returns them (`approvedAmount`, `repairerEstimateAmount`, `paymentSummary.settledAmount`, `paymentSummary.remainingAmount`). The list API still returns `approvedAmount`, unchanged. Amount columns are right-aligned with tabular digits and fixed widths; the name columns take the remaining width. Order is the API's fixed order, newest first. |
 | Money | The `money` pipe formats amounts with `Intl.NumberFormat` in the `currencyCode` returned for that claim (two decimals, locale grouping; for example `£4,200.00`, `A$18,500.00`, `SGD 3,100.00`). The authoritative currency is `Policy.CurrencyCode` (`CHAR(3) NOT NULL`), reached through `Claim.PolicyId` (`NOT NULL` foreign key); claims have no currency of their own. No currency is assumed: if the code is missing or not a valid ISO 4217 code, the amount is shown as a plain number. Missing names, policy number or currency show a dash (announced as "not available" to screen readers), and a neutral notice above the table counts the affected claims on the page. |
 | Pagination | Server-side, using the API's `totalCount` and `totalPages`: First, Previous, Next, Last (disabled at the ends), "Showing 26–50 of 60 claims", rows per page 10, 25 or 50 (default 25). Any filter or stage change and any page-size change returns to page 1. |
 | States | Skeleton rows while loading; an error panel with the API's title, detail and `traceId` and a "Try again" button; separate empty states for "no claims at all", "no claims match these filters" (with Clear filters) and "page past the end" (with Go to the first page). The counts have their own error message and retry, so a failed count never hides the list. |
@@ -218,8 +218,9 @@ Design decisions:
 |---|---|
 | Header | Back to claims link, claim number, status badge (the caseload's badge component), opened and last-updated times |
 | Claim overview | Claim number, status, incident date, date opened, description |
-| Financial summary | Claimed amount, estimated liability, repairer estimate, approved amount, total paid (`paymentSummary.settledAmount`, completed payments only) and remaining approved balance (`paymentSummary.remainingAmount`), then the payments (reference, status, paid on, amount). A value that does not exist yet is said in words ("Not received", "Not approved yet", "No approved amount") instead of showing 0. |
-| Claim history | A timeline, oldest first: what changed, previous and new value (status badges for status changes, amounts in the claim currency, payment-status names), the reason when one was given, who acted, and when |
+| Financial summary | Claimed amount, estimated liability, repairer estimate, approved amount, total paid (`paymentSummary.settledAmount`, completed payments only) and remaining approved balance (`paymentSummary.remainingAmount`). A value that does not exist yet is said in words ("Not received", "Not approved yet", "No approved amount") instead of showing 0. |
+| Payments | Approved amount, total completed payments and remaining approved balance, then the payment history newest first (reference, amount, payment date, status), both from `GET /api/v1/claims/{claimId}/payments`. See Payments on claim details. |
+| Claim history | A timeline, newest first: what changed, previous and new value (status badges for status changes, amounts in the claim currency, payment-status names), the reason when one was given, who acted, and when |
 | People and policy | Claimant and adjuster (name, email link); policy number, name, coverage, currency and policy status |
 | Documents | File name, type, size, upload date and uploader. Read-only: there is no upload or download API yet. |
 
@@ -227,14 +228,14 @@ Design decisions:
 - **Money:** every amount uses the `money` pipe with the policy's `currencyCode`, the same authoritative source as the caseload. If the policy is missing, amounts are plain numbers and a notice says so; no currency is assumed.
 - **Timestamps:** the database stores UTC (`SYSUTCDATETIME()`), but the API serializes `DateTime` values without an offset (`"2026-11-24T14:30:00"`), which a browser would read as local time (5½ hours off in India). The new `apiTimestamp` pipe reads offset-less date-times as UTC, so times are shown correctly in the viewer's time zone. Date-only values (`incidentDate`) are not converted.
 - **Names for user IDs:** history entries and documents carry only a user ID. The page names the claim's claimant and adjuster and shows anyone else as "Other user (first 8 characters of the ID)", because the details API returns no other names (see Known Limitations).
-- **History order:** the API returns newest first; the timeline reverses it and sorts by time, keeping the reverse API order for entries with the same timestamp.
+- **History order:** newest first, like the API. The timeline sorts by time (newest first) and keeps the API's order for entries with the same timestamp; an unreadable time goes last.
 - **States:** a skeleton while loading; "Claim not found" for a `404` and for an ID the API rejects as malformed (`400`), with a link back; any other failure shows the API's title, detail and `traceId` with "Try again". The browser tab title becomes the claim number.
 - **Not shown, because the data does not exist:** claim type (no column or API field) and repairer details (claims have no repairer; partner repairers appear only as document uploaders, by ID). Nothing is invented for them.
 - **Shared code:** loading-state handling moved into one `toLoadState()` operator in `models/common/load-state.model.ts`, used by both pages (no behaviour change in the caseload).
 
 #### Workflow actions on claim details
 
-Actions appear only where the claim's state allows them; every section without an action stays read-only (people and policy, history, documents, payments). There is no generic edit icon.
+Actions appear only where the claim's state allows them; every section without an action stays read-only (people and policy, history, documents). Payment actions are described in Payments on claim details below. There is no generic edit icon.
 
 | Action | Where | Shown when | Endpoint | Behaviour |
 |---|---|---|---|---|
@@ -252,7 +253,24 @@ How the actions work:
 - **Concurrency:** every request sends the claim's `rowVersion` from the loaded details.
 - **After a success** the dialog closes, a dismissible message confirms the result ("Status changed to Pending information.", "Financial assessment saved.", "Claim partially approved.") and the claim is reloaded in place, without the loading skeleton, so the new status, figures, available actions and history entries appear.
 - When no financial action is possible for a reason the adjuster can act on, the section says so (for example "Move the claim to Under review to assess or approve it.").
-- **Not built:** recording payments and changing payment status (the API supports them), documents and repairer communication (no API).
+- **Not built:** documents and repairer communication (no API).
+
+#### Payments on claim details
+
+The Payments section (`claim-payments-panel`) sits below the financial summary. It loads `GET /api/v1/claims/{claimId}/payments` and loads it again whenever the claim's `rowVersion` changes. Every payment write changes it, and the page reloads the claim after each action, so the financial summary, the payment totals and the payment history all refresh from the API after a success. While the new data loads, the current payments stay on screen.
+
+| Action | Where | Enabled when | Endpoint | Behaviour |
+|---|---|---|---|---|
+| Record payment | Payments header | Claim Approved, PartiallyApproved or PartiallySettled with an approved amount above 0 | `POST /api/v1/claims/{claimId}/payments` | Amount (required, above 0, at most two decimal places; prefilled with the remaining approved balance), optional payment reference (100 characters) and payment status (Pending, Completed or Failed; Pending is preselected). No payment of any status may exceed the approved amount, and a Completed amount may also not exceed the remaining approved balance; both are stopped in the form. A confirmation step shows the amount, status, reference and whether it counts towards the total paid; nothing is sent until "Confirm payment". |
+| Mark completed | Pending payment rows | The claim can receive payments and the amount fits in the remaining balance | `POST /api/v1/claims/{claimId}/payments/{paymentId}/status` | A dialog shows the payment and the remaining balance, with an optional new reference (blank keeps the current one) and an optional reason (300 characters); "Mark completed" sends it. |
+| Mark failed | Pending payment rows | Always, for a Pending payment | same | As above; a failed payment does not count. |
+
+- **Disabled, not hidden:** when the claim cannot take payments, "Record payment" is disabled and the reason is shown under the heading: not approved yet, rejected, or settled (paid in full). A disabled "Mark completed" gives its reason as a tooltip. Completed and Failed rows show "Final" and have no actions.
+- **The claim's status comes from the API.** The frontend never works out PartiallySettled or Settled itself; the success message quotes the status the API returned ("Payment of £2,000.00 recorded as completed. The claim is now partially settled."). The client-side checks in `models/payment/payment-workflow.model.ts` mirror `ClaimFinancialRules` and `PaymentStatusTransitions` only to enable buttons and give early feedback; the API checks every request again inside its locked transaction.
+- **Idempotency:** each distinct payment gets one `Idempotency-Key` (`crypto.randomUUID()`). Confirming the same payment again (for example after a network error, where the dialog says a retry is safe) reuses the key, so it is never recorded twice; changing the amount, status or reference creates a new key. A replayed answer is reported as "This payment had already been recorded, so nothing new was added."
+- **Errors:** field errors appear under the field; `PaymentNotAllowed`, `PaymentLimitExceeded` and `InvalidPaymentStatusTransition` appear in the dialog with the API's message; `ConcurrencyConflict` offers "Reload claim". If the payment list fails to load, the section shows the error with "Try again"; an empty history says "No payments have been recorded for this claim."
+- **Approved-amount limit:** no payment of any status may exceed the approved amount. The API enforces it for every caller (`409 PaymentLimitExceeded`), and the form checks it first for immediate feedback.
+- **Rowversion:** both requests send the claim's `rowVersion` from the loaded details, and the remaining balance used for the form check comes from the same snapshot.
 
 ### Frontend engineering standards
 
@@ -266,7 +284,7 @@ The frontend follows section 7 of `.cursor/skills/protectyou-engineering-standar
 | API access | An abstract `ApiService` wraps `HttpClient` (`inject()`, base URL from `environment.apiBaseUrl`, protected typed generic methods for the verbs actually used). `ClaimService`, `PaymentService`, `DocumentService` and `UserService` extend it, each created only when its backend endpoints exist. Components never call `HttpClient`. Every public service method declares an explicit `Observable<T>` return type; no `any`. |
 | Components | Standalone, `OnPush`, `inject()`, signal inputs and outputs, `@if`/`@for`/`@switch` with `track` on stable IDs, `async` pipe, `toSignal` or `takeUntilDestroyed`. Explicit loading, error, empty and success states. No business logic in templates. |
 | Errors | A functional error interceptor converts every HTTP error into a typed `ApiError` (status, preserved ProblemDetails `code`, title, detail, field errors, `traceId`, `Retry-After`) and rethrows it. No automatic toasts: components handle expected `400`/`404`/`409` errors in context. No authentication interceptor. |
-| Payments | `PaymentService` sends an `Idempotency-Key` generated once per form submission (`crypto.randomUUID()`) and reused on retry. |
+| Payments | `PaymentService` sends an `Idempotency-Key` generated once per payment (`crypto.randomUUID()`) and reused when the same payment is confirmed again. |
 | Local development | `apiBaseUrl` is `/api/v1`, forwarded by the Angular dev-server proxy to the API (`https://localhost:7097`), because the API has no CORS configuration. |
 | Accessibility | Semantic HTML, a label for every control, keyboard navigation, `aria-live` for asynchronous messages, no status conveyed by colour alone. |
 | Testing | Angular CLI defaults (Karma, Jasmine, `TestBed`): component tests, service tests with `HttpTestingController`, interceptor tests, form validation tests and component-level workflow tests (status change with `409` reload, payment with idempotent retry). Browser end-to-end tests are deferred (they need a new package). |
@@ -441,7 +459,7 @@ Rules:
 | Completed | None (terminal) |
 | Failed | None (terminal) |
 
-A payment is recorded as Pending, Completed or Failed. Nothing returns to Pending, and Completed and Failed never change: there is no business requirement yet for reversals or refunds, which would be recorded as new payments or a new status rather than by editing a final one. Completing a Pending payment is when its amount is checked against the approved amount (pending amounts are not limited when recorded), adds it to the settled amount and may move the claim to PartiallySettled or Settled. Failing it changes no amounts.
+A payment is recorded as Pending, Completed or Failed. Nothing returns to Pending, and Completed and Failed never change: there is no business requirement yet for reversals or refunds, which would be recorded as new payments or a new status rather than by editing a final one. Completing a Pending payment is when its amount is checked against what remains of the approved amount (when recorded, a pending amount is only limited to the approved amount itself), adds it to the settled amount and may move the claim to PartiallySettled or Settled. Failing it changes no amounts.
 
 ### Approval status
 
@@ -511,7 +529,7 @@ Other simplifications:
 | `FinancialAssessmentRequired` | 409 | Approval without an estimated liability above zero | Record the assessment first |
 | `ApprovalAmountExceedsLimit` | 409 | The approved amount is above the estimated liability or the claimed amount | Lower the amount, or reassess |
 | `PaymentNotAllowed` | 409 | The claim is not approved yet, is Rejected, or is already Settled | Show the message |
-| `PaymentLimitExceeded` | 409 | A completed payment would take completed payments above the approved amount | `detail` gives the amount still payable |
+| `PaymentLimitExceeded` | 409 | A payment of any status is above the approved amount, or a completed payment would take completed payments above it | `detail` gives the limit (and, for the completed total, the amount still payable) |
 | `IdempotencyKeyReused` | 409 | The `Idempotency-Key` already recorded a payment for this claim with a different amount, payment status or reference | Use a new key for a new payment |
 | `PaymentNotFound` | 404 | The claim has no payment with this ID (it does not exist or belongs to another claim) | — |
 | `InvalidPaymentStatusTransition` | 409 | The payment is already Completed or Failed | Reload the payments |
@@ -769,7 +787,7 @@ The status is derived, never chosen by the client: **Approved** when the amount 
 | `Idempotency-Key` header | Optional, 1–100 visible ASCII characters (no spaces), compared exactly (case-sensitive). A new GUID per payment is typical. |
 | `rowVersion` | Required, from the claim. |
 
-Payments are accepted while the claim is **Approved**, **PartiallyApproved** or **PartiallySettled** and has an approved amount above zero. Earlier statuses (nothing approved yet), **Rejected** and **Settled** give `409 PaymentNotAllowed`. Only completed payments count: a completed payment that would take completed payments above the approved amount gives `409 PaymentLimitExceeded`; pending and failed payments are stored but never counted, so they are not limited. A completed payment gets `PaymentDate` = now (UTC); pending and failed ones have none.
+Payments are accepted while the claim is **Approved**, **PartiallyApproved** or **PartiallySettled** and has an approved amount above zero. Earlier statuses (nothing approved yet), **Rejected** and **Settled** give `409 PaymentNotAllowed`. No single payment, whatever its status, may be above the approved amount (`409 PaymentLimitExceeded`): a larger pending payment could never be completed. Only completed payments count towards the total: a completed payment that would take completed payments above the approved amount also gives `409 PaymentLimitExceeded`. Pending and failed payments are stored but not counted, so up to the approved amount they are not limited by what remains. A completed payment gets `PaymentDate` = now (UTC); pending and failed ones have none.
 
 After the payment, the claim moves to **PartiallySettled** (completed payments above zero, below the approved amount) or **Settled** (equal to it); with no completed payments the status is unchanged. A status change gets a history entry whose reason names the payment, for example `Completed payment PAY-2026-0004 of 20000.00; settled 20000.00 of 100000.00.` The claim row is updated on every payment, even without a status change, so its `rowVersion` moves on and other clients holding the old one get `409` and reload the new settled amounts.
 
@@ -1021,7 +1039,7 @@ npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 
 > **Placeholder.** Will be expanded as implementation progresses.
 
-- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record and list) and history. There are no endpoints for documents or repairer communication. The Angular frontend has the claims caseload; claim details, status changes, assessment, approval and payment screens are not built yet.
+- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record, list and status change) and history. There are no endpoints for documents or repairer communication. The Angular frontend has the claims caseload and claim details with the status, assessment, approval and payment actions; there are no document or repairer screens.
 - Completed and Failed payments are final: there is no reversal or refund flow.
 - The `Idempotency-Key` header is optional, for backward compatibility. Without it, a blind retry is rejected by the row-version check (no duplicate), but a client that reloads the claim and resends can still record the payment twice. Making the key required is a one-line validator change once clients send it. Stored keys are never purged.
 - Recording a payment that does not change the claim's status (pending, failed, or a completed one while already PartiallySettled) has no claim-history entry; the payment row itself is the record. Payment **status changes** are recorded (`FieldName = PaymentStatus`).
@@ -1053,7 +1071,11 @@ npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 - The caseload's counts and list are two separate requests (each its own query), so a claim changed between them can make them disagree briefly.
 - Caseload sorting is fixed (newest first) because the API does not accept a sort parameter.
 - The caseload was checked in a real browser (headless Chrome screenshots at 1440, 520 and 390 px wide, the latter rendered at Chrome's minimum of about 500 px) against an API built from this code and the `localhost` `ProtectYou` demo data, with read-only requests. There are no browser end-to-end tests.
-- `PaymentService` and most `ClaimService` methods are tested with `HttpTestingController` (URLs, methods, bodies, headers), not against the running API; no page uses them yet. Their DTOs were written from the backend classes by hand, and nothing generates or checks them automatically against the API contract.
+- `PaymentService` and `ClaimService` are unit-tested with `HttpTestingController` (URLs, methods, bodies, headers). The claim details actions, payments included, were also driven end to end in headless Chrome against the real API and a throwaway LocalDB copy of the demo data (2026-12-13); the user's `ProtectYou` database was not used. Their DTOs were written from the backend classes by hand, and nothing generates or checks them automatically against the API contract.
+
+- A disabled "Mark completed" explains itself only through a tooltip (`title`), which keyboard and screen-reader users may not get; the API's message is shown if they could submit anyway.
+- On narrow screens the payments table scrolls sideways inside its section rather than reflowing.
+- Demo claim CLM-2026-0009 is seeded PartiallyApproved although 10,000 of its 30,000 has already been paid, so the first payment write of any kind recalculates it to PartiallySettled (correct backend behaviour on inconsistent seed data). CLM-2026-0008 has a similar quirk (Approved but fully paid). The seed data was not changed.
 
 ### Known Limitation: Multi-Market Support
 

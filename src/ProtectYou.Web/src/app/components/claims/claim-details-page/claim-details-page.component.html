@@ -121,23 +121,16 @@
             }
           </div>
         </dl>
-        <p class="footnote">
-          Total paid counts completed payments only.
-          @if (hasPendingPayments()) {
-            Pending payments are listed below but not counted.
-          }
-        </p>
+        <p class="footnote">Total paid counts completed payments only. Payments are listed in the next section.</p>
+      </section>
 
-        <h3 class="subheading">Payments</h3>
-        @if (claim.paymentSummary.payments.length > 0) {
-          <app-claim-payments-table
-            [payments]="claim.paymentSummary.payments"
-            [currencyCode]="currencyCode()"
-            [claimNumber]="claim.claimNumber"
-          />
-        } @else {
-          <p class="muted">No payments have been recorded.</p>
-        }
+      <section class="panel" aria-labelledby="payments-heading">
+        <app-claim-payments-panel
+          [claim]="claim"
+          [currencyCode]="currencyCode()"
+          (completed)="onActionCompleted($event)"
+          (staleClaim)="onStaleClaim()"
+        />
       </section>
 
       <section class="panel" aria-labelledby="history-heading">

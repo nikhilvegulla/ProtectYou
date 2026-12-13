@@ -49,6 +49,13 @@
   border-color: #aedcdf;
 }
 
+/* Paid in full: solid dark green, so a finished claim stands out from the light-green Approved. White on #17603a is about 7:1. */
+[data-tone='settled'] {
+  color: #ffffff;
+  background: #17603a;
+  border-color: #17603a;
+}
+
 [data-tone='closed'] {
   color: #3d4752;
   background: #eef1f4;

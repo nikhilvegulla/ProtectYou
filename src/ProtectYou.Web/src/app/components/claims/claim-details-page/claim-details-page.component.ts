@@ -11,14 +11,13 @@ import { ClaimStatus } from '../../../models/claim/claim-status.enum';
 import { canApproveClaim, canAssessClaim } from '../../../models/claim/claim-workflow.model';
 import { ApiErrorCode } from '../../../models/common/api-error-code.enum';
 import { LoadState, LOADING, toLoadState } from '../../../models/common/load-state.model';
-import { PaymentStatus } from '../../../models/payment/payment-status.enum';
 import { PolicyStatus } from '../../../models/policy/policy-status.enum';
 import { ApiTimestampPipe } from '../../../pipes/api-timestamp.pipe';
 import { MoneyPipe } from '../../../pipes/money.pipe';
 import { ClaimService } from '../../../services/claim.service';
 import { ClaimApprovalActionComponent } from '../claim-approval-action/claim-approval-action.component';
 import { ClaimAssessmentActionComponent } from '../claim-assessment-action/claim-assessment-action.component';
-import { ClaimPaymentsTableComponent } from '../claim-payments-table/claim-payments-table.component';
+import { ClaimPaymentsPanelComponent } from '../claim-payments-panel/claim-payments-panel.component';
 import { ClaimHistoryTimelineComponent } from '../claim-history-timeline/claim-history-timeline.component';
 import { ClaimStatusActionComponent } from '../claim-status-action/claim-status-action.component';
 import { ClaimStatusBadgeComponent } from '../claim-status-badge/claim-status-badge.component';
@@ -69,7 +68,7 @@ export function formatFileSize(bytes: number): string {
 
 /**
  * One claim for the adjuster: overview, people and policy, financial summary, history and documents.
- * Read-only: status changes, financial actions and uploads are separate features.
+ * Workflow actions (status, assessment, approval, payments) live in their own components; documents are read-only.
  */
 @Component({
   selector: 'app-claim-details-page',
@@ -84,7 +83,7 @@ export function formatFileSize(bytes: number): string {
     ClaimAssessmentActionComponent,
     ClaimApprovalActionComponent,
     PageNoticeComponent,
-    ClaimPaymentsTableComponent
+    ClaimPaymentsPanelComponent
   ],
   templateUrl: './claim-details-page.component.html',
   styleUrl: './claim-details-page.component.scss',
@@ -162,10 +161,6 @@ export class ClaimDetailsPageComponent {
       ? 'Move the claim to Under review to assess or approve it.'
       : null;
   });
-
-  protected readonly hasPendingPayments = computed(
-    () => this.claim()?.paymentSummary.payments.some((payment) => payment.paymentStatus === PaymentStatus.Pending) ?? false
-  );
 
   protected readonly participants = computed(() => {
     const claim = this.claim();

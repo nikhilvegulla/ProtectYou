@@ -1,0 +1,68 @@
+<div class="header">
+  <h2 id="payments-heading">Payments</h2>
+  <app-claim-record-payment-action
+    [claim]="claim()"
+    [currencyCode]="currencyCode()"
+    (completed)="completed.emit($event)"
+    (staleClaim)="staleClaim.emit()"
+  />
+</div>
+@if (blockedReason(); as reason) {
+  <p id="payments-blocked-reason" class="hint">{{ reason }}</p>
+}
+
+@if (history(); as history) {
+  <dl class="totals" data-testid="payment-totals">
+    <div>
+      <dt>Approved amount</dt>
+      @if (history.approvedAmount !== null) {
+        <dd>{{ history.approvedAmount | money: currencyCode() }}</dd>
+      } @else {
+        <dd class="muted">Not approved yet</dd>
+      }
+    </div>
+    <div>
+      <dt>Total completed payments</dt>
+      <dd>{{ history.settledAmount | money: currencyCode() }}</dd>
+    </div>
+    <div>
+      <dt>Remaining approved balance</dt>
+      @if (history.remainingAmount !== null) {
+        <dd>{{ history.remainingAmount | money: currencyCode() }}</dd>
+      } @else {
+        <dd class="muted">No approved amount</dd>
+      }
+    </div>
+  </dl>
+
+  @if (rows().length > 0) {
+    <app-claim-payments-table
+      [rows]="rows()"
+      [currencyCode]="currencyCode()"
+      [claimNumber]="claim().claimNumber"
+      (statusChange)="changeStatus($event)"
+    />
+    <p class="hint">
+      Only completed payments count towards the total paid.
+      @if (hasPending()) {
+        Pending payments count once they are marked completed.
+      }
+    </p>
+  } @else {
+    <p class="muted empty">No payments have been recorded for this claim.</p>
+  }
+} @else if (loadError() !== null) {
+  <div class="error" role="alert">
+    <p><strong>The payments could not be loaded.</strong> {{ loadErrorMessage() }}</p>
+    <button type="button" class="button button--secondary button--small" (click)="retry()">Try again</button>
+  </div>
+} @else {
+  <p class="muted" role="status">Loading payments…</p>
+}
+
+<app-claim-payment-status-action
+  [claim]="claim()"
+  [currencyCode]="currencyCode()"
+  (completed)="completed.emit($event)"
+  (staleClaim)="staleClaim.emit()"
+/>

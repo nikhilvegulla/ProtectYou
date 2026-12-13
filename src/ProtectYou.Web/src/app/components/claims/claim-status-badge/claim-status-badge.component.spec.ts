@@ -22,6 +22,10 @@ describe('ClaimStatusBadgeComponent', () => {
     expect(badge.getAttribute('data-tone')).toBe('waiting');
   });
 
+  it('shows settled claims in their own dark green tone', () => {
+    expect(render(ClaimStatus.Settled).getAttribute('data-tone')).toBe('settled');
+  });
+
   it('gives rejected claims their own tone', () => {
     expect(render(ClaimStatus.Rejected).getAttribute('data-tone')).toBe('rejected');
   });

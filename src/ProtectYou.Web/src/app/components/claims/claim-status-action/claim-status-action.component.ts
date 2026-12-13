@@ -22,7 +22,6 @@ const statusLabel = new ClaimStatusLabelPipe();
   selector: 'app-claim-status-action',
   imports: [ReactiveFormsModule, ActionDialogComponent, ClaimStatusLabelPipe],
   templateUrl: './claim-status-action.component.html',
-  styleUrl: './claim-status-action.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class ClaimStatusActionComponent {

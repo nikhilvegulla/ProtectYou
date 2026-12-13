@@ -1,0 +1,72 @@
+<app-action-dialog [heading]="heading()" [busy]="submitting()">
+  @if (change(); as change) {
+    @if (error(); as error) {
+      <div class="form-alert" role="alert">
+        <p><strong>{{ error.title }}</strong></p>
+        @if (error.detail) {
+          <p>{{ error.detail }}</p>
+        }
+        @if (isConflict()) {
+          <button type="button" class="button button--secondary button--small" (click)="reload()">Reload claim</button>
+        }
+      </div>
+    }
+
+    <form [formGroup]="form" (ngSubmit)="confirm()" novalidate>
+      <p>
+        @if (completing()) {
+          The payment will count towards the total paid. This cannot be undone.
+        } @else {
+          The payment will not count towards the total paid. This cannot be undone.
+        }
+      </p>
+      <dl class="confirm-summary" data-testid="payment-status-summary">
+        <dt>Amount</dt>
+        <dd>{{ change.payment.amount | money: currencyCode() }}</dd>
+        <dt>Reference</dt>
+        <dd>{{ change.payment.paymentReference ?? 'None' }}</dd>
+        <dt>Recorded</dt>
+        <dd>{{ change.payment.createdOn | apiTimestamp | date: 'd MMM y, HH:mm' }}</dd>
+        <dt>Remaining balance</dt>
+        <dd>{{ claim().paymentSummary.remainingAmount | money: currencyCode() }}</dd>
+      </dl>
+
+      <div class="form-field">
+        <label for="payment-status-reference">Payment reference <span class="form-hint">(optional)</span></label>
+        <input
+          id="payment-status-reference"
+          type="text"
+          formControlName="paymentReference"
+          aria-describedby="payment-status-reference-hint"
+          [attr.maxlength]="referenceMaxLength"
+          [attr.aria-invalid]="fieldErrors('paymentReference').length > 0"
+        />
+        <p id="payment-status-reference-hint" class="form-hint">Leave blank to keep the current reference.</p>
+        @for (message of fieldErrors('paymentReference'); track message) {
+          <p class="form-error">{{ message }}</p>
+        }
+      </div>
+
+      <div class="form-field">
+        <label for="payment-status-reason">Reason <span class="form-hint">(optional)</span></label>
+        <textarea id="payment-status-reason" rows="2" formControlName="reason" [attr.maxlength]="reasonMaxLength"></textarea>
+        @for (message of fieldErrors('reason'); track message) {
+          <p class="form-error">{{ message }}</p>
+        }
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="button button--secondary" [disabled]="submitting()" (click)="close()">Cancel</button>
+        <button type="submit" class="button button--primary" [disabled]="submitting()" [attr.aria-busy]="submitting()">
+          @if (submitting()) {
+            Saving…
+          } @else if (completing()) {
+            Mark completed
+          } @else {
+            Mark failed
+          }
+        </button>
+      </div>
+    </form>
+  }
+</app-action-dialog>

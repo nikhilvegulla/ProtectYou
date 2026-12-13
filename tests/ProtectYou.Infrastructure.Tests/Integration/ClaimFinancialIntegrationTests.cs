@@ -378,9 +378,45 @@ public sealed class ClaimFinancialIntegrationTests : IAsyncLifetime
     public async Task PendingPayment_AboveTheRemainingAmount_IsAccepted_BecauseOnlyCompletedPaymentsCount()
     {
         Claim claim = await InsertClaimAsync(ClaimStatus.Approved, approvedAmount: 2_000m);
+        RecordPaymentResult paid = await RecordAsync(claim.ClaimId, 1_500m, PaymentStatus.Completed, claim.RowVersion);
+
+        // 500 remains; a pending 2,000 is accepted because it does not count until it is completed.
+        ServiceResult<RecordPaymentResult> result = await WithPayments(service => service.RecordPaymentAsync(
+            claim.ClaimId, Payment(2_000m, PaymentStatus.Pending, paid.RowVersion)));
+
+        Assert.True(result.Succeeded, result.Error?.Detail);
+        Assert.Equal(1_500m, result.Value!.SettledAmount);
+        Assert.Equal(500m, result.Value.RemainingAmount);
+    }
+
+    [Theory]
+    [InlineData(PaymentStatus.Pending)]
+    [InlineData(PaymentStatus.Failed)]
+    [InlineData(PaymentStatus.Completed)]
+    public async Task Payment_AboveTheApprovedAmount_Returns409_WhateverItsStatus_AndWritesNothing(PaymentStatus status)
+    {
+        Claim claim = await InsertClaimAsync(ClaimStatus.Approved, approvedAmount: 2_000m);
 
         ServiceResult<RecordPaymentResult> result = await WithPayments(service => service.RecordPaymentAsync(
-            claim.ClaimId, Payment(5_000m, PaymentStatus.Pending, claim.RowVersion)));
+            claim.ClaimId, Payment(2_000.01m, status, claim.RowVersion)));
+
+        Assert.Equal(ServiceErrorCodes.PaymentLimitExceeded, result.Error!.Code);
+        Assert.Contains("above the approved amount (2000.00)", result.Error.Detail);
+        Assert.Empty(await ReadPaymentsAsync(claim.ClaimId));
+        StoredClaim stored = await ReadClaimAsync(claim.ClaimId);
+        Assert.Equal(claim.RowVersion, stored.RowVersion);
+        Assert.Empty(await ReadHistoryAsync(claim.ClaimId));
+    }
+
+    [Theory]
+    [InlineData(PaymentStatus.Pending)]
+    [InlineData(PaymentStatus.Failed)]
+    public async Task Payment_EqualToTheApprovedAmount_IsAccepted(PaymentStatus status)
+    {
+        Claim claim = await InsertClaimAsync(ClaimStatus.Approved, approvedAmount: 2_000m);
+
+        ServiceResult<RecordPaymentResult> result = await WithPayments(service => service.RecordPaymentAsync(
+            claim.ClaimId, Payment(2_000m, status, claim.RowVersion)));
 
         Assert.True(result.Succeeded, result.Error?.Detail);
         Assert.Equal(0m, result.Value!.SettledAmount);

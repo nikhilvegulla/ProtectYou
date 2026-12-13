@@ -15,6 +15,7 @@ import { ClaimDetailsPageComponent, formatFileSize } from './claim-details-page.
 
 const CLAIM_ID = 'ca000000-0000-0000-0000-000000000003';
 const DETAILS_URL = `/api/v1/claims/${CLAIM_ID}`;
+const PAYMENTS_URL = `${DETAILS_URL}/payments`;
 const ADJUSTER_ID = 'ad000000-0000-0000-0000-000000000001';
 const CLAIMANT_ID = 'c1000000-0000-0000-0000-000000000002';
 
@@ -98,6 +99,44 @@ function details(overrides: Partial<ClaimDetailsDto> = {}): ClaimDetailsDto {
   };
 }
 
+/** `GET /claims/{id}/payments` for a claim: the same totals and payments, newest first. */
+function paymentHistory(claim: ClaimDetailsDto): Record<string, unknown> {
+  return {
+    claimId: claim.claimId,
+    approvedAmount: claim.approvedAmount,
+    settledAmount: claim.paymentSummary.settledAmount,
+    remainingAmount: claim.paymentSummary.remainingAmount,
+    payments: [...claim.paymentSummary.payments].reverse()
+  };
+}
+
+/**
+ * Answers payment-list requests a test did not look at. The payments section's own behaviour is covered by the
+ * `ClaimPaymentsPanelComponent` tests; here it only has to load.
+ */
+function drainPayments(http: HttpTestingController): void {
+  http.match(PAYMENTS_URL).forEach((pending) => pending.flush(paymentHistory(details())));
+}
+
+function section(element: HTMLElement, heading: string): HTMLElement {
+  const found = Array.from(element.querySelectorAll('section')).find(
+    (candidate) => candidate.querySelector('h2')?.textContent === heading
+  );
+  if (!found) {
+    throw new Error(`No "${heading}" section.`);
+  }
+  return found;
+}
+
+function facts(element: HTMLElement): Record<string, string> {
+  return Object.fromEntries(
+    Array.from(element.querySelectorAll('dl > div')).map((pair) => [
+      pair.querySelector('dt')?.textContent?.trim() ?? '',
+      pair.querySelector('dd')?.textContent?.trim() ?? ''
+    ])
+  );
+}
+
 describe('ClaimDetailsPageComponent', () => {
   let http: HttpTestingController;
   let harness: RouterTestingHarness;
@@ -113,7 +152,10 @@ describe('ClaimDetailsPageComponent', () => {
     http = TestBed.inject(HttpTestingController);
   });
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    drainPayments(http);
+    http.verify();
+  });
 
   function open(url = `/claims/${CLAIM_ID}`): HTMLElement {
     void RouterTestingHarness.create(url).then((created) => (harness = created));
@@ -130,25 +172,6 @@ describe('ClaimDetailsPageComponent', () => {
 
   function request(url = DETAILS_URL): TestRequest {
     return http.expectOne(url);
-  }
-
-  function section(element: HTMLElement, heading: string): HTMLElement {
-    const found = Array.from(element.querySelectorAll('section')).find(
-      (candidate) => candidate.querySelector('h2')?.textContent === heading
-    );
-    if (!found) {
-      throw new Error(`No "${heading}" section.`);
-    }
-    return found;
-  }
-
-  function facts(element: HTMLElement): Record<string, string> {
-    return Object.fromEntries(
-      Array.from(element.querySelectorAll('dl > div')).map((pair) => [
-        pair.querySelector('dt')?.textContent?.trim() ?? '',
-        pair.querySelector('dd')?.textContent?.trim() ?? ''
-      ])
-    );
   }
 
   it('shows a loading state, then every section of the claim', fakeAsync(() => {
@@ -200,11 +223,15 @@ describe('ClaimDetailsPageComponent', () => {
       'Total paid': '€5,000.00',
       'Remaining approved balance': '€2,000.00'
     });
-    expect(financial.textContent).toContain('Pending payments are listed below but not counted.');
-    const rows = financial.querySelectorAll('tbody tr');
+    expect(financial.textContent).toContain('Total paid counts completed payments only.');
+    expect(financial.querySelector('table')).toBeNull();
+
+    request(PAYMENTS_URL).flush(paymentHistory(details()));
+    const payments = section(render(), 'Payments');
+    const rows = payments.querySelectorAll('tbody tr');
     expect(rows.length).toBe(2);
-    expect(rows[0].textContent).toContain('Completed');
-    expect(rows[1].textContent).toContain('Not paid');
+    expect(rows[0].textContent).toContain('Pending');
+    expect(rows[1].textContent).toContain('Completed');
   }));
 
   it('explains missing financial values instead of showing zero', fakeAsync(() => {
@@ -218,6 +245,8 @@ describe('ClaimDetailsPageComponent', () => {
         history: []
       })
     );
+    render();
+    request(PAYMENTS_URL).flush({ claimId: CLAIM_ID, approvedAmount: null, settledAmount: 0, remainingAmount: null, payments: [] });
     const element = render();
 
     expect(facts(section(element, 'Financial summary'))).toEqual(
@@ -227,7 +256,7 @@ describe('ClaimDetailsPageComponent', () => {
         'Remaining approved balance': 'No approved amount'
       })
     );
-    expect(element.textContent).toContain('No payments have been recorded.');
+    expect(element.textContent).toContain('No payments have been recorded for this claim.');
     expect(element.textContent).toContain('No documents are attached to this claim.');
     expect(element.textContent).toContain('No history has been recorded for this claim yet.');
   }));
@@ -302,7 +331,10 @@ describe('ClaimDetailsPageComponent workflow actions', () => {
     http = TestBed.inject(HttpTestingController);
   });
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    drainPayments(http);
+    http.verify();
+  });
 
   function render(): HTMLElement {
     tick();
@@ -310,9 +342,10 @@ describe('ClaimDetailsPageComponent workflow actions', () => {
     return harness.routeNativeElement as HTMLElement;
   }
 
+  /** Enabled action buttons on the page (dialog buttons excluded). */
   function buttons(element: HTMLElement): string[] {
-    return Array.from(element.querySelectorAll('section button'))
-      .filter((button) => !button.closest('dialog'))
+    return Array.from(element.querySelectorAll<HTMLButtonElement>('section button'))
+      .filter((button) => !button.closest('dialog') && !button.disabled)
       .map((button) => button.textContent?.trim() ?? '');
   }
 
@@ -354,6 +387,82 @@ describe('ClaimDetailsPageComponent workflow actions', () => {
     http.expectOne(DETAILS_URL).flush(details({ status: ClaimStatus.Settled }));
 
     expect(buttons(render())).toEqual([]);
+  }));
+
+  it('records a payment, then refreshes the financial summary and the payments from the API', fakeAsync(() => {
+    const approved = details({
+      status: ClaimStatus.Approved,
+      paymentSummary: { settledAmount: 0, remainingAmount: 7000, payments: [] }
+    });
+    void RouterTestingHarness.create(`/claims/${CLAIM_ID}`).then((created) => (harness = created));
+    tick();
+    http.expectOne(DETAILS_URL).flush(approved);
+    render();
+    http.expectOne(PAYMENTS_URL).flush(paymentHistory(approved));
+    let element = render();
+    expect(buttons(element)).toEqual(['Record payment']);
+
+    (Array.from(element.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Record payment') as HTMLButtonElement).click();
+    element = render();
+    const amount = element.querySelector('#payment-amount') as HTMLInputElement;
+    amount.value = '2500';
+    amount.dispatchEvent(new Event('input'));
+    const completed = Array.from(element.querySelectorAll('label.choice')).find((label) => label.textContent?.trim() === 'Completed');
+    (completed?.querySelector('input') as HTMLInputElement).click();
+    element.querySelector('app-claim-record-payment-action form')?.dispatchEvent(new Event('submit'));
+    element = render();
+    (Array.from(element.querySelectorAll('dialog button')).find((b) => b.textContent?.trim() === 'Confirm payment') as HTMLButtonElement).click();
+    element = render();
+
+    const payment = {
+      paymentId: 'fa000000-0000-0000-0000-000000000009',
+      amount: 2500,
+      paymentStatus: PaymentStatus.Completed,
+      paymentDate: '2026-12-13T09:00:00',
+      paymentReference: null,
+      createdOn: '2026-12-13T09:00:00'
+    };
+    http.expectOne(PAYMENTS_URL).flush(
+      {
+        claimId: CLAIM_ID,
+        payment,
+        previousStatus: ClaimStatus.Approved,
+        status: ClaimStatus.PartiallySettled,
+        approvedAmount: 7000,
+        settledAmount: 2500,
+        remainingAmount: 4500,
+        updatedOn: '2026-12-13T09:00:00',
+        rowVersion: 'AAAAAAAAB+M=',
+        replayed: false
+      },
+      { status: 201, statusText: 'Created' }
+    );
+    element = render();
+    expect(element.querySelector('app-page-notice')?.textContent).toContain(
+      'Payment of €2,500.00 recorded as completed. The claim is now partially settled.'
+    );
+
+    // The claim is reloaded from the API; its new row version makes the payments section load again.
+    const paid = details({
+      status: ClaimStatus.PartiallySettled,
+      rowVersion: 'AAAAAAAAB+M=',
+      paymentSummary: { settledAmount: 2500, remainingAmount: 4500, payments: [payment] }
+    });
+    http.expectOne(DETAILS_URL).flush(paid);
+    element = render();
+    http.expectOne(PAYMENTS_URL).flush(paymentHistory(paid));
+    element = render();
+
+    expect(element.querySelector('.title-row .badge')?.textContent).toBe('Partially settled');
+    expect(facts(section(element, 'Financial summary'))).toEqual(
+      jasmine.objectContaining({ 'Total paid': '€2,500.00', 'Remaining approved balance': '€4,500.00' })
+    );
+    expect(facts(section(element, 'Payments'))).toEqual({
+      'Approved amount': '€7,000.00',
+      'Total completed payments': '€2,500.00',
+      'Remaining approved balance': '€4,500.00'
+    });
+    expect(section(element, 'Payments').querySelectorAll('tbody tr').length).toBe(1);
   }));
 });
 

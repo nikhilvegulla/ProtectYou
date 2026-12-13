@@ -1,0 +1,138 @@
+<button
+  type="button"
+  class="button button--primary button--small"
+  [disabled]="blockedReason() !== null"
+  [attr.aria-describedby]="blockedReason() !== null ? 'payments-blocked-reason' : null"
+  (click)="open()"
+>
+  Record payment
+</button>
+
+<app-action-dialog heading="Record payment" [busy]="submitting()">
+  @if (error(); as error) {
+    <div class="form-alert" role="alert">
+      <p><strong>{{ error.title }}</strong></p>
+      @if (error.detail) {
+        <p>{{ error.detail }}</p>
+      }
+      @if (error.isNetworkError) {
+        <p>Confirming again is safe: the same payment will not be recorded twice.</p>
+      }
+      @if (isConflict()) {
+        <button type="button" class="button button--secondary button--small" (click)="reload()">Reload claim</button>
+      }
+    </div>
+  }
+
+  @if (step() === 'edit') {
+    <form [formGroup]="form" (ngSubmit)="review()" novalidate>
+      <p class="form-hint">
+        Approved {{ claim().approvedAmount | money: currencyCode() }} · remaining balance
+        {{ remaining() | money: currencyCode() }}. Only completed payments count towards the total paid.
+      </p>
+
+      <div class="form-field">
+        <label for="payment-amount">Amount</label>
+        <input
+          id="payment-amount"
+          type="number"
+          inputmode="decimal"
+          min="0.01"
+          step="0.01"
+          formControlName="amount"
+          aria-describedby="payment-amount-errors"
+          [attr.aria-invalid]="showErrors(form.controls.amount) || showBalanceError() || fieldErrors('amount').length > 0"
+        />
+        <div id="payment-amount-errors">
+          @if (showErrors(form.controls.amount)) {
+            @if (form.controls.amount.hasError('required')) {
+              <p class="form-error">Enter the payment amount.</p>
+            } @else if (form.controls.amount.hasError('notPositive')) {
+              <p class="form-error">The payment amount must be greater than zero.</p>
+            } @else if (form.controls.amount.hasError('decimals')) {
+              <p class="form-error">Use at most two decimal places.</p>
+            }
+          } @else if (showBalanceError() && form.hasError('exceedsApproved')) {
+            <p class="form-error">
+              The payment amount cannot exceed the approved amount of {{ claim().approvedAmount | money: currencyCode() }}.
+            </p>
+          } @else if (showBalanceError()) {
+            <p class="form-error">
+              A completed payment cannot exceed the remaining approved balance of {{ remaining() | money: currencyCode() }}.
+            </p>
+          }
+          @for (message of fieldErrors('amount'); track message) {
+            <p class="form-error">{{ message }}</p>
+          }
+        </div>
+      </div>
+
+      <div class="form-field">
+        <label for="payment-reference">Payment reference <span class="form-hint">(optional)</span></label>
+        <input
+          id="payment-reference"
+          type="text"
+          formControlName="paymentReference"
+          [attr.maxlength]="referenceMaxLength"
+          [attr.aria-invalid]="showErrors(form.controls.paymentReference) || fieldErrors('paymentReference').length > 0"
+        />
+        @for (message of fieldErrors('paymentReference'); track message) {
+          <p class="form-error">{{ message }}</p>
+        }
+      </div>
+
+      <fieldset class="form-field" [attr.aria-invalid]="showErrors(form.controls.paymentStatus)">
+        <legend>Payment status</legend>
+        @for (status of statuses; track status) {
+          <label class="choice">
+            <input type="radio" formControlName="paymentStatus" [value]="status" />
+            {{ status | paymentStatusLabel }}
+          </label>
+        }
+        @if (showErrors(form.controls.paymentStatus)) {
+          <p class="form-error">Choose the payment status.</p>
+        }
+        @for (message of fieldErrors('paymentStatus'); track message) {
+          <p class="form-error">{{ message }}</p>
+        }
+      </fieldset>
+
+      <div class="form-actions">
+        <button type="button" class="button button--secondary" (click)="close()">Cancel</button>
+        <button type="submit" class="button button--primary">Review payment</button>
+      </div>
+    </form>
+  } @else {
+    @if (request(); as request) {
+      <p>Check the payment before you confirm it. A completed or failed payment cannot be changed afterwards.</p>
+      <dl class="confirm-summary" data-testid="payment-summary">
+        <dt>Amount</dt>
+        <dd>{{ request.amount | money: currencyCode() }}</dd>
+        <dt>Status</dt>
+        <dd>{{ request.paymentStatus | paymentStatusLabel }}</dd>
+        <dt>Reference</dt>
+        <dd>{{ request.paymentReference ?? 'None' }}</dd>
+        <dt>Total paid</dt>
+        <dd>
+          @if (request.paymentStatus === PaymentStatus.Completed) {
+            Counts towards the total paid
+          } @else {
+            Not counted
+          }
+        </dd>
+      </dl>
+      <div class="form-actions">
+        <button type="button" class="button button--secondary" [disabled]="submitting()" (click)="back()">Back</button>
+        <button
+          type="button"
+          class="button button--primary"
+          [disabled]="submitting()"
+          [attr.aria-busy]="submitting()"
+          (click)="confirm()"
+        >
+          {{ submitting() ? 'Recording…' : 'Confirm payment' }}
+        </button>
+      </div>
+    }
+  }
+</app-action-dialog>

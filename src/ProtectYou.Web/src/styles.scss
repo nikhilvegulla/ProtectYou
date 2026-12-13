@@ -178,3 +178,55 @@ a {
   padding: 0 0.75rem;
   font-size: 0.875rem;
 }
+
+/* Workflow dialogs: the introductory hint, radio choices and the summary shown before confirming. */
+form > .form-hint:first-child {
+  margin-bottom: var(--space-md);
+}
+
+fieldset.form-field {
+  margin: var(--space-md) 0;
+  padding: 0;
+  border: 0;
+
+  legend {
+    margin-bottom: var(--space-xs);
+    padding: 0;
+  }
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font-weight: 400;
+  cursor: pointer;
+
+  input[type='radio'] {
+    min-height: 0;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin: 0;
+  }
+}
+
+.confirm-summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-sm) var(--space-lg);
+  margin: var(--space-md) 0;
+  padding: var(--space-md);
+  border: 1px solid #e6eaef;
+  border-radius: var(--radius);
+  background: #f7f9fb;
+
+  dt {
+    color: var(--color-text-muted);
+  }
+
+  dd {
+    margin: 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+}

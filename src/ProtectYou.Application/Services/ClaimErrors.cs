@@ -79,6 +79,12 @@ internal static class ClaimErrors
         $"Completed payments would total {Format(settledAmount + amount)}, above the approved amount " +
         $"({Format(approvedAmount)}). At most {Format(approvedAmount - settledAmount)} remains to be paid.");
 
+    public static ServiceError PaymentAboveApprovedAmount(decimal amount, decimal approvedAmount) => new(
+        ServiceErrorCodes.PaymentLimitExceeded,
+        "The payment exceeds the approved amount.",
+        $"A payment of {Format(amount)} is above the approved amount ({Format(approvedAmount)}). No payment, " +
+        "whatever its status, may exceed the approved amount.");
+
     public static ServiceError IdempotencyKeyReused(string idempotencyKey) => new(
         ServiceErrorCodes.IdempotencyKeyReused,
         "The idempotency key was already used for a different payment.",

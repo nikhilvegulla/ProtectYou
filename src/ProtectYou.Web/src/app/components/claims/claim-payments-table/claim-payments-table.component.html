@@ -1,27 +1,58 @@
 <div class="table-wrapper">
   <table>
-    <caption class="visually-hidden">Payments for claim {{ claimNumber() }}, oldest first</caption>
+    <caption class="visually-hidden">Payments for claim {{ claimNumber() }}, newest first</caption>
     <thead>
       <tr>
         <th scope="col">Reference</th>
-        <th scope="col">Status</th>
-        <th scope="col">Paid on</th>
         <th scope="col" class="numeric">Amount</th>
+        <th scope="col">Payment date</th>
+        <th scope="col">Status</th>
+        <th scope="col"><span class="visually-hidden">Actions</span></th>
       </tr>
     </thead>
     <tbody>
-      @for (payment of payments(); track payment.paymentId) {
+      @for (row of rows(); track row.payment.paymentId) {
         <tr>
-          <td>{{ payment.paymentReference ?? '—' }}</td>
-          <td>{{ payment.paymentStatus | paymentStatusLabel }}</td>
+          <td>{{ row.payment.paymentReference ?? '—' }}</td>
+          <td class="numeric">{{ row.payment.amount | money: currencyCode() }}</td>
           <td>
-            @if (payment.paymentDate | apiTimestamp; as paidOn) {
+            @if (row.payment.paymentDate | apiTimestamp; as paidOn) {
               {{ paidOn | date: 'd MMM y' }}
             } @else {
-              <span class="muted">Not paid</span>
+              <span class="muted">Recorded {{ row.payment.createdOn | apiTimestamp | date: 'd MMM y' }}</span>
             }
           </td>
-          <td class="numeric">{{ payment.amount | money: currencyCode() }}</td>
+          <td>
+            <span [class]="'payment-status payment-status--' + row.payment.paymentStatus">
+              {{ row.payment.paymentStatus | paymentStatusLabel }}
+            </span>
+          </td>
+          <td class="actions">
+            @if (row.canChange) {
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="button button--secondary button--small"
+                  [disabled]="row.completeBlockedReason !== null"
+                  [attr.title]="row.completeBlockedReason"
+                  [attr.aria-label]="'Mark completed: payment of ' + (row.payment.amount | money: currencyCode())"
+                  (click)="markCompleted(row)"
+                >
+                  Mark completed
+                </button>
+                <button
+                  type="button"
+                  class="button button--secondary button--small"
+                  [attr.aria-label]="'Mark failed: payment of ' + (row.payment.amount | money: currencyCode())"
+                  (click)="markFailed(row)"
+                >
+                  Mark failed
+                </button>
+              </div>
+            } @else {
+              <span class="muted">Final</span>
+            }
+          </td>
         </tr>
       }
     </tbody>

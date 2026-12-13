@@ -859,6 +859,136 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 ---
 
+### 2026-12-13 — Payments on claim details (record payment, payment status)
+
+**Prompt (summary):** on claim details, show a payment summary (approved amount, total completed payments, remaining balance) and a payment history table (reference, amount, date, status) from the existing payment listing endpoint; add "Record payment" (amount, optional reference, Pending/Completed/Failed) with validation and confirmation; let Pending payments become Completed or Failed through the existing status endpoint, with terminal statuses fixed. No payments before approval, no completed total above the approved amount, pending and failed not counted, refresh after each success, and never work out the settlement status in the frontend. Add tests, update the README and journal, run the tests and build, do not commit. Change the backend only for a real blocker.
+
+**Inspection (AI):** read `ClaimsController`, `ClaimPaymentService`, the two payment validators, `ClaimFinancialRules`, `PaymentStatusTransitions` and `ClaimErrors`.
+- Payments are accepted on Approved, PartiallyApproved and PartiallySettled claims with an approved amount. Only a Completed payment is checked against the approved amount; Pending and Failed are not limited.
+- A pending payment can become Completed (same checks, made at that moment) or Failed (always allowed); Completed and Failed are final.
+- Both requests carry the claim's `rowVersion`. Every payment write also updates the claim row, so its `rowVersion` changes even when its status does not.
+- Recording takes an optional `Idempotency-Key`; a replay returns the original result with `replayed: true`.
+- The frontend `PaymentService` and its DTOs already matched these contracts. No backend blocker, so no backend change.
+
+**Decisions (AI):**
+- **Separate Payments section**, below the financial summary, loading the listing endpoint as asked. It reloads whenever the claim's `rowVersion` changes, so one mechanism (the page's existing refresh after an action) refreshes the claim, the financial summary and the payments. The financial summary keeps its total paid and remaining balance, which the previous request asked for, so those two figures now appear in both sections.
+- **Disabled, not hidden**, as asked: "Record payment" is disabled with the reason shown (not approved yet, rejected, settled); a disabled "Mark completed" gives its reason in a tooltip. This differs from the earlier actions, which are hidden when not allowed.
+- **Payment status must be chosen explicitly** (no default), because recording a payment as Completed by accident cannot be undone.
+- **Form check for the balance:** a Completed amount above the remaining balance is stopped in the form, using the remaining balance from the same claim snapshot as the `rowVersion` that is sent; the API still decides.
+- **One idempotency key per distinct payment**, reused when the same payment is confirmed again and replaced when its values change. A new key on every confirm would allow a duplicate after a lost response; one key per dialog would be rejected by the API as reused with a different payload after an edit.
+- **The status-change dialog doubles as the confirmation** (the payment's details, its effect and an explicit "Mark completed" / "Mark failed"); recording a payment has a separate review step.
+- **Messages quote the API's resulting claim status**; no settlement status is calculated in the frontend.
+- **Shared dialog styles:** the radio-choice and confirmation-summary styles moved from the status and approval components into `styles.scss`, since three dialogs now use them; those two component stylesheets were deleted.
+
+**Changes (AI):**
+- **New:** `components/claims/claim-payments-panel`, `claim-record-payment-action`, `claim-payment-status-action`; `models/payment/payment-workflow.model.ts`.
+- **Changed:**
+  - `claim-payments-table`: rows from the listing endpoint, newest first; status badges; per-row actions on pending rows; "Final" on the others.
+  - Claim details page: payments moved out of the financial summary into the new section.
+  - `styles.scss`, as above.
+
+**Validation (executed):**
+- `npx ng test --watch=false --browsers=ChromeHeadless`: 125 of 125 passed, in three consecutive runs and again after the last template fix. 22 tests are new:
+  - payment rules: 5;
+  - record payment: 8, covering success with the idempotency header, pending and failed, invalid amounts, the balance check, the API's `PaymentLimitExceeded`, disabled before approval, rejected or settled, key reuse after a network error, and conflict with reload;
+  - payments section: 8, covering loading, totals and order, the empty state, error and retry, final statuses, disabled completion, Pending → Completed, Pending → Failed with the API's refusal, and reload on a new `rowVersion`;
+  - page: 1, recording a payment refreshes the claim, the financial summary and the payments.
+
+  Five existing page tests were updated: payments moved to the new section, and buttons are now counted only when enabled.
+- Two failures in the AI's own new tests were fixed. Totals were read as concatenated text, missing the space between label and value. A first attempt at that fix did nothing, because the AI's edit script read the file in the Windows default encoding and did not match the `€`.
+- `tsc --noEmit` (app and spec): no errors. `npx ng build`: no warnings; the details page chunk is 73.6 kB.
+- **Real API, end to end:** headless Chrome over the DevTools protocol, against an AI-started API on 7197 connected to a throwaway LocalDB copy of the demo data (`ProtectYou_UiVerify`, dropped afterwards; the user's `ProtectYou` database was not touched).
+  - CLM-2026-0005 and CLM-2026-0012: "Record payment" was disabled, with "Payments can be recorded once the claim has been approved." and "Payments cannot be recorded against a rejected claim."
+  - CLM-2026-0007 (GBP, 5,400 approved, nothing paid):
+    - The empty state showed.
+    - 0 and a Completed 6,000 were stopped in the form.
+    - A Pending 1,000 went through the confirmation and was not counted; the status stayed Approved.
+    - A Completed 2,000 moved the claim to Partially settled. Totals were 2,000 and 3,400, and the financial summary matched.
+    - Marking the pending 1,000 completed gave totals of 3,000 and 2,400; both rows became "Final".
+  - CLM-2026-0010 (AUD): completing the pending 3,000 settled the claim. "Record payment" was then disabled ("paid in full") and no row had actions.
+  - CLM-2026-0009 (USD): the pending 5,000 was marked failed with a reason; the totals were unchanged.
+  - CLM-2026-0009, stale: another client recorded a payment first, so confirming showed the API's conflict message; "Reload claim" brought in the other payment.
+  - Screenshots showed the actions cell's border out of line, because the cell had `display: flex`, and "Final" left-aligned because of a scoped-style specificity clash. Both were fixed and re-checked.
+  - The row buttons' accessible names were changed to start with their visible text ("Mark completed: payment of $100.00").
+  - At about 500 px the table scrolls inside its section.
+- **Seen, not changed:** CLM-2026-0009 is seeded PartiallyApproved with 10,000 already paid, so the other client's pending payment recalculated it to PartiallySettled. The backend is correct; the demo data is inconsistent. Recorded as a known limitation.
+
+**Not changed:** no backend code, no caseload, no seed data.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — Claim details refinements: alignment, payment form defaults, newest-first history
+
+**Prompt (summary):** fix the alignment, shown in two screenshots: "Approve in full" and "Partially approve" touching, and the Record payment hint running into the Amount label. Prefill the payment amount and set the payment status to Pending. Validate that the amount does not exceed the approved amount. Show the audit history newest first.
+
+**Decisions and changes (AI):**
+- **Alignment:**
+  - The two approval buttons share one component host, which had no gap; the host is now an inline flex row with the same gap as the section's other actions.
+  - The introductory hint at the top of every dialog form had no bottom margin, which also affected the status, assessment and approval dialogs; one global rule (`form > .form-hint:first-child`) fixes all of them.
+  - The confirmation summary gained a bottom margin, because in the payment-status dialog the next label touched it.
+- **Prefill:** the amount starts at the remaining approved balance (empty if nothing remains) and the status at Pending. This replaces the previous entry's decision to require an explicit status choice. Pending is the safe default: it counts towards nothing until it is marked completed.
+- **Approved-amount validation:** any payment, whatever its status, above the approved amount is stopped in the form ("The payment amount cannot exceed the approved amount of …"). The existing check that a Completed payment stays within the remaining balance is kept. The backend limits only the completed total, so for pending and failed payments this is a frontend-only rule; it was not added to the API (no backend change was asked for). Recorded in the README.
+- **History:** `buildClaimTimeline` now sorts newest first and keeps the API's order for equal timestamps; unreadable times still go last. The timeline note says "Newest first".
+
+**Validation (executed):**
+- `npx ng test --watch=false --browsers=ChromeHeadless`: 127 of 127 passed, three consecutive runs.
+  - New: the prefill test, and an approved-amount test covering pending, failed and completed above the limit, with the limit itself allowed.
+  - Changed:
+    - one record-payment test's pending amount, from 9,000 to 5,500, because 9,000 is now correctly blocked by the 6,000 approval;
+    - the missing-status check, removed now that the status is prefilled;
+    - three timeline tests, for the new order.
+  - One of the timeline tests failed on the first run because it destructured entries in the old order; it was fixed.
+- `tsc --noEmit` (app and spec): no errors. `npx ng build`: no warnings.
+- **Headless Chrome**, against an AI-started API connected to a throwaway LocalDB copy of the demo data (dropped afterwards):
+  - CLM-2026-0003: the approval buttons are 8 px apart, and the history note reads "Newest first".
+  - CLM-2026-0007: the Record payment dialog opened with 5400 and Pending, and showed the hint spacing.
+  - 5,400.01 showed the approved-amount error; 5,400 as Pending reached the confirmation.
+  - CLM-2026-0010: the payment-status dialog's summary and fields were spaced.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — Approved-amount limit enforced by the API for every payment
+
+**Prompt (summary):** the user answered "yes" to the AI's question whether the backend should also enforce the new rule that no payment may exceed the approved amount, so that it no longer holds only in the workbench screen.
+
+**Decisions (AI):**
+- **Where the check runs:** in `ClaimPaymentService.RecordInTransactionAsync`, after the payable-status check and inside the transaction that holds the claim lock. The approved amount comes from the claim, so the request validator cannot check it.
+- **Error:** the existing `409 PaymentLimitExceeded` code, with a new message, `ClaimErrors.PaymentAboveApprovedAmount`. No new code means no contract change for clients, and the frontend already handles this one.
+- **Scope:** it applies to every payment status. The completed-total check stays as it was. Completing a pending payment needed no change, because the completed-total check already covers it.
+- **No schema change.**
+
+**Changes (AI):**
+- `ClaimErrors.PaymentAboveApprovedAmount` and the check in `ClaimPaymentService`.
+- Integration tests:
+  - `PendingPayment_AboveTheRemainingAmount_IsAccepted…` used a pending 5,000 against a 2,000 approval, which is now correctly rejected. It now records a pending 2,000 when 500 remains, so it still proves that pending payments are not limited by the remaining balance.
+  - New: a payment of 2,000.01 against a 2,000 approval returns `409 PaymentLimitExceeded` and writes nothing, for Pending, Failed and Completed (3 cases). A pending or failed payment equal to the approved amount is accepted (2 cases).
+- The frontend comment, the README (payment rules, lifecycle, error table, Payments on claim details) and the previous journal entry's statement that the API does not enforce the rule are superseded by this entry.
+
+**Validation (executed):**
+- `dotnet build ProtectYou.sln`: 0 errors, the 3 existing warnings.
+- `dotnet test ProtectYou.sln`: Application 255, Infrastructure 206 (5 new), API 42 — 503 passed, 0 failed. Integration tests ran against throwaway LocalDB databases, and none were left behind.
+- Not run against the user's `ProtectYou` database.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — Settled badge in dark green
+
+**Prompt (summary):** make the Settled status badge green, dark green if possible.
+
+**Change (AI):** `claim-status-badge` gains a `settled` tone: solid dark green (`#17603a`) with white text. White on that green is about 7:1, above WCAG AA. Settled previously shared the grey `closed` tone. Making it a solid fill rather than another light green keeps it distinct from Approved and PartiallyApproved, which stay light green. `closed` remains the fallback for an unknown status. The badge is shared, so the caseload table and claim details both change. The caseload's stage cards have their own styles and were not changed.
+
+**Validation (executed):** `npx ng test`: 128 of 128 passed (1 new, Settled → `settled` tone). `npx ng build`: no warnings. All seven tones were rendered side by side in headless Chrome and checked by eye.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
 ## 6. AI Suggestions Rejected or Modified
 
 ### Microsoft.Data.SqlClient version (modified by the AI before acceptance)

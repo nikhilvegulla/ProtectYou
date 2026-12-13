@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { ClaimStatus } from '../../../models/claim/claim-status.enum';
 import { ClaimStatusLabelPipe } from '../../../pipes/claim-status-label.pipe';
 
-type BadgeTone = 'new' | 'active' | 'waiting' | 'approved' | 'paying' | 'closed' | 'rejected';
+type BadgeTone = 'new' | 'active' | 'waiting' | 'approved' | 'paying' | 'settled' | 'closed' | 'rejected';
 
 const STATUS_TONES: Readonly<Record<ClaimStatus, BadgeTone>> = {
   [ClaimStatus.Submitted]: 'new',
@@ -12,7 +12,7 @@ const STATUS_TONES: Readonly<Record<ClaimStatus, BadgeTone>> = {
   [ClaimStatus.Approved]: 'approved',
   [ClaimStatus.PartiallyApproved]: 'approved',
   [ClaimStatus.PartiallySettled]: 'paying',
-  [ClaimStatus.Settled]: 'closed',
+  [ClaimStatus.Settled]: 'settled',
   [ClaimStatus.Rejected]: 'rejected'
 };
 

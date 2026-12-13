@@ -28,22 +28,23 @@ function item(id: string, actionTakenOn: string, overrides: Partial<ClaimHistory
 }
 
 describe('buildClaimTimeline', () => {
-  it('orders the newest-first API history oldest first, keeping the reverse API order for equal times', () => {
+  it('shows the history newest first, keeping the API order for equal times', () => {
     const entries = buildClaimTimeline(
       [
-        item('newest', '2026-10-12T16:00:00'),
+        item('oldest', '2026-08-24T10:00:00'),
         item('tie-b', '2026-09-10T14:00:00'),
         item('tie-a', '2026-09-10T14:00:00'),
-        item('oldest', '2026-08-24T10:00:00')
+        item('newest', '2026-10-12T16:00:00')
       ],
       participants
     );
 
-    expect(entries.map((entry) => entry.id)).toEqual(['oldest', 'tie-a', 'tie-b', 'newest']);
+    expect(entries.map((entry) => entry.id)).toEqual(['newest', 'tie-b', 'tie-a', 'oldest']);
   });
 
   it('reads status names, amounts, payment statuses and the acting user', () => {
-    const [status, amount, payment, unknownActor] = buildClaimTimeline(
+    // Newest first, so the entries come back in the order they are listed.
+    const [unknownActor, payment, amount, status] = buildClaimTimeline(
       [
         item('4', '2026-01-04T00:00:00', { actionTakenBy: 'e0000000-0000-0000-0000-000000000001' }),
         item('3', '2026-01-03T00:00:00', {
@@ -121,16 +122,16 @@ describe('ClaimHistoryTimelineComponent', () => {
 
     const items = element.querySelectorAll('.timeline-item');
     expect(items.length).toBe(2);
-    expect(items[0].querySelector('h3')?.textContent).toBe('Status changed');
-    expect(Array.from(items[0].querySelectorAll('.badge')).map((badge) => badge.textContent)).toEqual([
+    expect(items[1].querySelector('h3')?.textContent).toBe('Status changed');
+    expect(Array.from(items[1].querySelectorAll('.badge')).map((badge) => badge.textContent)).toEqual([
       'Submitted',
       'Under review'
     ]);
-    expect(items[0].querySelector('.timeline-reason')?.textContent).toBe('Assessment started.');
-    expect(items[0].querySelector('.timeline-actor')?.textContent).toBe('By Priya Raman (adjuster)');
-    expect(items[0].querySelector('time')?.getAttribute('datetime')).toBe('2026-01-01T09:30:00.000Z');
-    expect(items[1].querySelector('.timeline-change')?.textContent).toContain('€6,500.00');
-    expect(items[1].querySelector('.timeline-change')?.textContent).toContain('€7,000.00');
+    expect(items[1].querySelector('.timeline-reason')?.textContent).toBe('Assessment started.');
+    expect(items[1].querySelector('.timeline-actor')?.textContent).toBe('By Priya Raman (adjuster)');
+    expect(items[1].querySelector('time')?.getAttribute('datetime')).toBe('2026-01-01T09:30:00.000Z');
+    expect(items[0].querySelector('.timeline-change')?.textContent).toContain('€6,500.00');
+    expect(items[0].querySelector('.timeline-change')?.textContent).toContain('€7,000.00');
   });
 
   it('says when there is no history', () => {

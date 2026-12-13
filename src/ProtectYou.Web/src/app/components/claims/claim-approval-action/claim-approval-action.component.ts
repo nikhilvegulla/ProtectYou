@@ -33,7 +33,8 @@ const statusLabel = new ClaimStatusLabelPipe();
   selector: 'app-claim-approval-action',
   imports: [ReactiveFormsModule, ActionDialogComponent, MoneyPipe, ClaimStatusBadgeComponent],
   templateUrl: './claim-approval-action.component.html',
-  styleUrl: './claim-approval-action.component.scss',
+  // The two trigger buttons share one host; space them like the section's other actions.
+  styles: [':host { display: inline-flex; flex-wrap: wrap; gap: var(--space-sm); }'],
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class ClaimApprovalActionComponent {
