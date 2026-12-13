@@ -31,7 +31,7 @@ The brief is deliberately underspecified. Decomposition, service boundaries, dat
 5. **Build features as vertical slices** in priority order: caseload, then claim detail, then status transitions, then documents, then messaging. Each slice goes through repository, service, controller and UI.
 6. **Validate each slice** with a build and tests before moving on.
 
-Current position: step 2 is complete, and the data access foundation (connection factory, repositories, Unit of Work, health check) is in place. Domain modelling (step 3) and the schema (step 4) have not started.
+Current position (2026-12-13): steps 1–4 are complete. Backend slices built: the claim list (Milestone 1); claim details and status transitions (Milestone 2); financial assessment, approval, payments, payment history and claim history (Milestone 3). The frontend has not started.
 
 ## 3. Initial Technology Decisions
 
@@ -50,7 +50,7 @@ Current position: step 2 is complete, and the data access foundation (connection
 - **Lightweight Clean Architecture in a modular monolith.** Four projects: `ProtectYou.API`, `ProtectYou.Application`, `ProtectYou.Core`, `ProtectYou.Infrastructure`.
 - **Dependency direction:** API → Application, API → Infrastructure, Application → Core, Infrastructure → Application, Infrastructure → Core. Core has no dependencies.
 - **Repository interfaces live in Application** and are implemented in Infrastructure, so Application has no dependency on Dapper or SQL Server.
-- **No CQRS, MediatR or AutoMapper.** These were explicitly excluded to keep the setup minimal.
+- **No CQRS or MediatR.** These were explicitly excluded to keep the setup minimal. AutoMapper was excluded at first too, then adopted for database-model mapping (see "Database models and AutoMapper"). Application services map to response DTOs by hand.
 - **Projects live under `src/`**, with the solution file at the repository root.
 - **Multi-market:** single schema with a `MarketId` discriminator rather than schema-per-market (planned).
 - **Data access via a scoped `ProtectYouDbContext`** (introduced as `DbSession`, renamed and refactored on 2026-12-12): one connection and at most one transaction per request scope, shared by all repositories and the Unit of Work. Transaction logic (begin, commit, rollback) lives only in the context. `UnitOfWork` is the Application-facing interface that delegates to it. The connection factory is a singleton that only creates new, unopened connections. There is no `SaveChanges()`-style API, because Dapper does no change tracking.
@@ -369,7 +369,230 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - Query binding accepts both status names and numbers. Unparseable values are rejected by model binding with the same `ValidationProblemDetails` shape.
 - The claim-number match follows the database collation. Under the default collation it is case-insensitive.
 
+**Outcome:** accepted. The user reviewed and committed it (`05c282e`).
+
+### 2026-12-13 — Repository review against the assessment brief
+
+**Prompt (summary):** the user pasted the assessment brief and asked for a review of the whole repository, then for a rating of the database setup against the brief.
+
+**What the AI reported (no code changed):** strong transaction and concurrency foundations, but gaps against the brief. There is no market or claim-type dimension, and no repairer communication table. The list returns raw IDs only. Liability exposure is not modelled. `ServiceResult` has no 404/409 outcome. There is no seed data and no create-database step. Three journal statements were stale (corrected in the next task). It rated the database setup about 6.5/10: about 8–9 for engineering, 5–6 for fit with the domain.
+
+**Outcome:** used as input. The user chose to build claim details and status transitions next. The data-model gaps (market, claim type, repairer communication) remain open.
+
+### 2026-12-13 — Milestone 2: Claim details and status transitions
+
+**Prompt (summary):** implement `GET /api/v1/claims/{claimId}` (claim, claimant, adjuster, policy, payment summary with settled and remaining amounts, documents, history newest first; `200`/`400`/`404`; no N+1; missing related records must not fail the response) and `POST /api/v1/claims/{claimId}/status` (`newStatus`, `reason`, `rowVersion`; the transition matrix enforced in the Application layer; terminal states; acting adjuster validated "using the existing development identity stub"; history and update in one transaction; ROWVERSION conflict returns `409`). Write tests for 12 listed scenarios and update the README and journal. Inspect the repository rather than trusting the README. No financial assessment, payments, documents or repairer communication. Do not commit.
+
+**What the AI found before coding:**
+
+- **No development identity stub existed.** The AI searched `src` and `tests` for identity, current-user and header code and found nothing, so the brief's "existing" stub had to be created.
+- **The standards' financial rules conflict with a matrix-only endpoint.** The standards derive Approved/PartiallyApproved from the amounts and PartiallySettled/Settled from completed payments. A matrix-only endpoint would let a claim become Approved with no approved amount, or Settled with no payments.
+- **`ClaimHistory` had no column for the request's `reason`.**
+- `ClaimStatus` is a `short`-backed enum (1–8) and `RowVersion` is `byte[]` (SQL `ROWVERSION`), so `rowVersion` travels as base64 in JSON.
+
+**Human decisions (asked as a multiple-choice question; the user chose the AI's recommended option both times):**
+
+1. **Identity:** an `X-Adjuster-Id` header behind an `ICurrentUser` abstraction. A missing or malformed header is `400`. The user must exist and be of type Adjuster, otherwise `400`. Any adjuster may transition any claim, not only the assigned one.
+2. **Amount requirements:** enforce the amount conditions on top of the matrix (Approved: approved = estimated liability; PartiallyApproved: approved < estimated liability; PartiallySettled: 0 < completed payments < approved; Settled: completed payments = approved). A failed condition is a `409`.
+
+**What the AI did:**
+
+- **Application:**
+  - `ServiceResult<T>` gained a `Status` (`Success`, `Invalid`, `NotFound`, `Conflict`) and a `ServiceError` (code, title, detail) with stable codes in `ServiceErrorCodes`. Existing callers are unaffected.
+  - `Rules/ClaimStatusTransitions` (the matrix), `Rules/ClaimStatusRequirements` (the amount conditions, with invariant-culture messages) and `Rules/ClaimSettlement` (settled = completed payments; remaining = approved − settled, or null).
+  - `ICurrentUser`, the details DTOs (`ClaimDetails` and its nested summaries), `UpdateClaimStatusRequest`, `ClaimStatusUpdateResult` and `UpdateClaimStatusRequestValidator`.
+  - `ClaimDetailsService`: a fixed seven single-key queries through the existing repositories, hand-mapped to DTOs. History is reversed to newest first. Document storage path and server file name are not exposed.
+  - `ClaimStatusService`: validate, then check the actor, then begin a transaction. Inside it: claim exists (404), supplied row version matches (409), transition allowed (409), amount requirements met (409), ROWVERSION-guarded update (409 on zero rows), history insert, commit. Any non-success result rolls back. An exception rolls back with `CancellationToken.None` and is rethrown.
+  - `AddApplication` registers both services and the validator.
+- **Core / Infrastructure / database:** `ClaimHistory.Reason` on the entity, `DbClaimHistory` and both history queries. New re-runnable script `007_Add_ClaimHistory_Reason.sql` (`NVARCHAR(500) NULL`), added as a new script rather than an edit to `004` so existing databases upgrade.
+- **API:**
+  - `ClaimsController` gained the two actions and one `ToErrorResult` mapping (`400` `ValidationProblemDetails`; `404`/`409` `ProblemDetails` with a `code` extension). The list action now uses the same mapping, with unchanged behaviour.
+  - `Identity/HeaderCurrentUser` plus `AddDevelopmentIdentityStub()`.
+  - The route is `{claimId}` without `:guid`, so a malformed ID is `400`, not `404`.
+  - `.http` examples added.
+- **Tests:**
+  - An `InMemoryUnitOfWork` and `ClaimScenario` in `Application.Tests/Fakes`, linked into `API.Tests` with `<Compile Include … Link>` rather than copied.
+  - Infrastructure integration tests drive the real services through the real unit of work. Small decorators simulate a concurrent edit between read and write (an `UPDATE` on a separate connection) and a SQL foreign-key failure on the history insert.
+
+**Decisions the AI made without asking (minor, documented in the README):**
+
+- **Rules in Application, not Core.** The README had said Core holds the state machine. The prompt said to enforce the matrix in the Application layer, so the rules live in `Application/Rules`, and the README's project responsibilities were corrected.
+- **Separate services.** `ClaimDetailsService` and `ClaimStatusService` are new, rather than extensions of `ClaimService`, so the list service and its tests stay untouched.
+- **Fixed queries.** Details use seven fixed queries through existing repositories, rather than a new joined or `QueryMultiple` query, to reuse tested code. This is not N+1. The trade-off, a non-transactional read, is recorded as a limitation.
+- **Concurrency is checked first.** A stale row version is reported before an invalid transition.
+- **Settled amount, two ways.** The status check uses the existing SQL completed-payment sum; the details endpoint sums the loaded payment list with `ClaimSettlement`. Both count Completed only and are tested.
+- **History values.** Status history stores enum names; the reason is optional and trimmed, with blank stored as null.
+- **Zero approval.** An approved amount of zero does not satisfy Approved or PartiallyApproved.
+
+**Outcome:** pending user review (uncommitted). The identity and test parts were revised by the next entry.
+
+---
+
+### 2026-12-13 — Current user as `IUserContext`; test fakes removed
+
+**Prompt (summary):** the user asked what `InMemoryUnitOfWork`, `FixedCurrentUser` and `HeaderCurrentUser` were for, and whether the current logged-in user could live in something like an `AppContext` that is static for now. Then: "can we not make these many changes for testing purpose, i can connect with localdb while testing the APIs".
+
+**AI explanation and advice:** `InMemoryUnitOfWork` was a test-only in-memory stand-in for the database used by the service and API tests; `FixedCurrentUser` and `HeaderCurrentUser` were the test and API implementations of `ICurrentUser`. The AI advised against a `static` class (shared across concurrent requests, not swappable, contrary to the standards' no-global-state rule) and against the name `AppContext` (clashes with `System.AppContext`), and proposed a scoped `IUserContext` returning a configured development user, with the header kept as an optional Development-only override. The user agreed.
+
+**User decisions (asked by the AI):**
+1. **Milestone 2 tests: "Fewer tests, manual LocalDB".** Delete the in-memory fakes and the service and API tests built on them; keep the pure rule tests and the SQL Server integration tests; the user checks the endpoints manually against LocalDB.
+2. **Milestone 1 list API tests: "Convert to LocalDB as well".** Delete the committed `RecordingClaimRepository` fake and run the API tests against a throwaway LocalDB database.
+
+**Changes:**
+- `ICurrentUser` renamed to `IUserContext` (Application). `HeaderCurrentUser` and `AddDevelopmentIdentityStub()` replaced by `DevelopmentUserContext`, `DevelopmentUserOptions` (section `DevelopmentUser`) and `AddDevelopmentUserContext()` in the API. `appsettings.Development.json` gains `"DevelopmentUser": { "UserId": null }`, to be set to an adjuster's ID.
+- `DevelopmentUserContext` returns the configured user; in the Development environment only, an `X-Adjuster-Id` header (a single non-empty GUID) overrides it, and a malformed header yields no user (`400` for `ActingUserId`).
+- Deleted: `InMemoryUnitOfWork`, `ClaimScenario`, `FixedCurrentUser`, `ClaimStatusServiceTests`, `ClaimDetailsServiceTests`, `ClaimDetailsAndStatusApiTests` (all new in Milestone 2) and the committed `RecordingClaimRepository`.
+- `ClaimsApiFactory` now points the real API at the throwaway database; the API test project links `SqlServerDatabaseFixture` and `TestClaims` and copies the `database/*.sql` scripts. `ClaimsControllerTests` seeds claims through the real repositories and asserts on HTTP responses.
+- Coverage lost, by the user's choice: the list API's cancellation-token and "repository not called on a 400" assertions; the committed `AddApplication_ResolvesClaimService…` test (resolution is now exercised by the API tests hosting the real container); all automated API-level checks of the details and status endpoints; any test of `DevelopmentUserContext`.
+- The `ClaimWorkflowIntegrationTests` use a small private `TestUserContext` instead of the deleted `FixedCurrentUser`.
+- README, `.http` file and this journal updated.
+
 **Outcome:** pending user review (uncommitted).
+
+### 2026-12-13 — One-file database setup with demo data
+
+**Prompt (summary):** "Give me a single file script, so that i can run it and create all the mentioned tables and also give me some dummy data into those tables as well. We can place this file, so that the other persons can also arrange the data."
+
+**AI decisions:**
+- **Location `database/setup/ProtectYou_Setup.sql`, not `database/`.** Both test projects copy and run every top-level `database/*.sql` file against their throwaway databases; a seed script there would have been run by the tests. The subfolder keeps demo data out of the tests.
+- **One self-contained file.** It creates the `ProtectYou` database if missing (so it runs from `master` with no `-d`), then the six tables with the same definitions as 001–007, then the data. The numbered scripts stay the source of truth for the schema; the header says to mirror new numbered scripts in it.
+- **Re-runnable without overwriting.** Every demo row has a fixed, readable GUID (`AD…` adjusters, `C1…` claimants, `CA…` claims, and so on) and is inserted only if neither its ID nor its unique natural key (email, policy number, claim number) exists. Existing rows are never updated or deleted, so changes made through the API survive a re-run. The inserts run in one transaction with `XACT_ABORT`. It uses plain T-SQL (no `sqlcmd`-only commands), so it also runs in SSMS.
+- **Data shaped for the brief and the API rules.** Six markets via policy currency (GBP, EUR, USD, SGD, AUD, INR), motor and property claims, all eight statuses, history consistent with each claim's path (status names, reasons, `UpdatedOn` equal to the last history entry), Pending and Failed payments alongside Completed ones, and document metadata (no files). Several claims are prepared to demonstrate a specific `200` or `409` transition.
+- **`DevelopmentUser:UserId` in `appsettings.Development.json` now defaults to the first demo adjuster**, and the `.http` file's sample IDs point at demo data, so the endpoints work immediately after running the script. Not asked for explicitly; it removes the manual step the previous change introduced.
+
+**Outcome:** pending user review (uncommitted). The script was not run against the user's `ProtectYou` database.
+
+### 2026-12-13 — Development connection string moved to `localhost`
+
+**Problem reported by the user:** the API failed with `Cannot open database "ProtectYou" requested by the login. The login failed.` after the user created the database in SSMS.
+
+**AI diagnosis (read-only checks):** SSMS was connected to the default instance `LAPTOP-GG2P7LMA` (`localhost`), which had `ProtectYou` with all six tables, the `Reason` column and 12 claims. The API runs in Development, where `appsettings.Development.json` pointed at `(localdb)\MSSQLLocalDB`, a separate instance with no `ProtectYou` database. The AI offered two fixes (point Development at `localhost`, or create the database on LocalDB with the setup script).
+
+**User decision:** change the Development connection string to `localhost`. The AI had recommended LocalDB, to match the README for reviewers; the user's database is on `localhost`.
+
+**Changes:** `appsettings.Development.json` now uses `Server=localhost;Database=ProtectYou;…` (the same as `appsettings.json`). README connection table, prerequisites, setup and schema commands updated to `localhost`, with the LocalDB override documented and the error message explained. The integration tests are unaffected (they still default to LocalDB for their throwaway databases).
+
+**Validation:** not re-run by the AI; the API restart against `localhost` is for the user to confirm.
+
+**Outcome:** pending user review (uncommitted).
+
+### 2026-12-13 — Milestone 3: Financial assessment, approval, payments and history
+
+**Prompt (summary):** implement `PUT /api/v1/claims/{claimId}/financial-assessment`, `POST …/approval`, `POST …/payments`, `GET …/payments` and `GET …/history`, following the existing patterns without duplicating logic. Explicit requirements: approval derives Approved/PartiallyApproved from the amount; only completed payments count; cumulative payments never exceed the approved amount; a SQL Server locking strategy so two simultaneous payments cannot both pass the limit check ("RowVersion alone is not sufficient"); every write atomic with its history; isolated test databases only; no commit.
+
+**AI inspection first:** read the status and details services, `ClaimErrors`, the rules, the validator, `IClaimRepository`/`IClaimPaymentRepository`/`IClaimHistoryRepository`, their SQL, `ProtectYouDbContext` (default READ COMMITTED transactions), the controller and the integration tests. Found: `UPDATE … WHERE RowVersion` already returns the new `UpdatedOn`/`RowVersion`; `ClaimPayment.PaymentReference` has no unique constraint; `ClaimHistoryField` has no payment value; the transaction, acting-adjuster, history-entry and request-validation code in `ClaimStatusService` would otherwise have been copied three times.
+
+**AI decisions (not put to the user; recorded in the README):**
+- **Shared helpers instead of copies.** `UnitOfWorkTransactions.ExecuteInTransactionAsync` (commit on success, rollback on failure or exception, non-cancellable rollback), `ActingAdjuster`, `ClaimHistoryEntries` (status names, invariant `0.00` amounts, trimmed reason), `ClaimMappings` and `ValidationErrorBuilder` (claim ID, row version, text length, acting user, `DECIMAL(18,2)` amounts). `ClaimStatusService`, `ClaimDetailsService` and `UpdateClaimStatusRequestValidator` were refactored onto them with unchanged behaviour and messages; their existing tests pass unchanged.
+- **Assessable states: UnderReview and PendingInformation.** Submitted must be taken into review first; after approval the liability is fixed because Approved/PartiallyApproved are defined against it. A liability below an existing approved amount is refused (`409`), which also keeps the CHECK constraint from firing. `PUT` replaces the assessment (a null repairer estimate clears it). An unchanged assessment writes nothing.
+- **Approval** reuses the lifecycle (`CanApprove` = Approved and PartiallyApproved both allowed next, that is UnderReview) and returns `InvalidStatusTransition` otherwise. "Assessed" is defined as estimated liability > 0 (`FinancialAssessmentRequired`). Two history entries (ApprovedAmount, Status) share the reason.
+- **Payments:** allowed in Approved, PartiallyApproved and PartiallySettled with an approved amount > 0; Rejected, Settled and pre-approval statuses get `PaymentNotAllowed`. Pending and failed payments are stored, not counted and not limited. Completed payments get `PaymentDate` = UTC now.
+- **Locking strategy:** new `IClaimRepository.GetByIdForUpdateAsync` (`WITH (UPDLOCK, ROWLOCK)`, throws outside a transaction). The payment transaction locks the claim row first, then checks row version and status, reads the completed total, checks the limit, inserts, recalculates, updates the claim and writes history. Update locks are mutually exclusive, so a second payment for the same claim waits and then sees the committed total; different claims do not block each other. The claim is updated on every payment (even with no status change) so its row version moves on; this also closes the Milestone 2 limitation where a status change could read a stale payment total.
+- **Status codes:** state-dependent amount rules are `409` with new codes (`AssessmentNotAllowed`, `FinancialAssessmentRequired`, `ApprovalAmountExceedsLimit`, `PaymentNotAllowed`, `PaymentLimitExceeded`); request-only rules are `400`. `POST …/payments` returns `201` (no Location header, as there is no single-payment endpoint).
+- **Not done, recorded as limitations:** payment-reference uniqueness (the schema does not support it, so the requested duplicate-reference test was not applicable), completing a pending payment, history for payments that do not change the status, removing the manual approval and settlement transitions from `POST …/status` (kept for backward compatibility).
+- **Backward-compatible additions only:** `ClaimPaymentItem.CreatedOn` (also appears in claim details), a new `IClaimRepository` method, new controller constructor dependencies.
+
+**Tests (following the user's earlier preference for no in-memory fakes):** pure unit tests for the validators and rules; 45 new SQL Server integration tests (`ClaimFinancialIntegrationTests`). They include a lock test: another connection holds the claim's update lock, the payment request is shown to be still blocked after 1 s, the holder commits a payment, and the waiting request then fails the limit against the new total. There is also a 5-way concurrent payment test. 6 new API tests run on LocalDB. The test-only doubles from `ClaimWorkflowIntegrationTests` (`TestUserContext`, `ForeignKeyViolatingHistoryRepository`, the unit-of-work builder) were moved unchanged into `IntegrationTestDoubles.cs` so both test classes share them. `ClaimsApiFactory` gained an optional current-user parameter.
+
+**Also updated:** README (endpoints, examples, check order, error codes, transaction and locking strategy, rule status, limitations, assumptions) and the `ProtectYou.API.http` examples on demo claim `CLM-2026-0005`.
+
+**Outcome:** pending user review (uncommitted). Not exercised manually against the `ProtectYou` database.
+
+---
+
+### 2026-12-13 — Status endpoint restricted to manual workflow transitions
+
+**Prompt (summary):** `POST …/status` could set Approved, PartiallyApproved, PartiallySettled and Settled when the stored amounts supported them, bypassing the approval and payment workflows. Restrict it to Submitted → UnderReview, UnderReview → PendingInformation or Rejected, PendingInformation → UnderReview; approval statuses only via `POST …/approval`, settlement statuses only via payments; keep the financial and status invariants; add tests proving direct attempts are rejected; do not change the identity implementation; no commit.
+
+**AI inspection first:** `ClaimStatusService` checked the lifecycle matrix, then read the completed-payment total and applied `ClaimStatusRequirements` (`409 StatusRequirementsNotMet`). `ClaimFinancialRules.CanApprove` uses the same matrix, so the matrix itself had to stay complete; restricting it would have broken approval. The approval and payment services set the status from the amounts without re-checking the matrix.
+
+**AI decisions (explained to the user before implementing; the user did not object):**
+- **Restriction in the request validator, matrix unchanged.** New `ClaimStatusTransitions.ManuallySettableStatuses` (UnderReview, PendingInformation, Rejected). Any other `newStatus` is `400` keyed `NewStatus`, with a message naming the endpoint that sets it. `400` rather than `409` because the request is invalid for this endpoint whatever the claim's state, and the check runs before any database access.
+- **`StatusRequirementsNotMet` removed** (error code, `ClaimErrors.RequirementsNotMet`, `ClaimStatusRequirements.RequiresSettledAmount`) because the status endpoint can no longer reach a financial status; it also no longer reads the payment total.
+- **Invariant guard in the workflows.** New internal `ClaimStatusInvariant.Ensure`, called by the approval and payment services after deriving the status: the move must be in the matrix and `ClaimStatusRequirements` must be met, otherwise `InvalidOperationException` (rollback, `500`). The existing checks already guarantee this, so it should never fire; it protects against a future change to either derivation.
+- **Breaking change recorded:** `POST …/status` with the four financial statuses was `200`/`409` and is now `400`.
+- **Demo data unchanged;** the setup script's comments and the README demo table now point at the approval and payment endpoints.
+- `IUserContext` and `DevelopmentUserContext` untouched.
+
+**Tests:** validator unit tests (manual statuses accepted, each financial status rejected with its route, Submitted rejected); transition tests pinning the settable statuses and the exact four manual moves. `ClaimWorkflowIntegrationTests.StatusChange_ToSettled_UsesCompletedPaymentsFromSqlServer` was replaced by SQL Server tests: each financial status rejected even when the amounts would support it (status, row version, `UpdatedOn` and history unchanged), the three manual transitions persisted with history, and six manual statuses outside the lifecycle rejected with `409`. Two API tests: `400` for each financial status with the route in `errors.NewStatus`, and `200` for UnderReview → PendingInformation.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — Payment idempotency
+
+**Prompt (summary):** retrying `POST …/payments` can create duplicates because payment references are not unique. Evaluate an idempotency key against a unique payment reference, recommend the smallest reliable solution, replay the original result for the same key and payload, reject a reused key with a different payload, make concurrent same-key requests safe, add database-level protection and tests. Payment references must not be assumed globally unique. Explain schema changes before implementing; no commit.
+
+**AI inspection first:** `ClaimPayment` has only its primary key; `PaymentReference` is optional and not unique. Finding reported to the user: a blind retry with the same body is already rejected (`409 ConcurrencyConflict`) because the first payment changed the claim's row version, so the real gaps are that the client cannot learn the outcome, and that reloading and resending creates a duplicate.
+
+**AI decisions (explained to the user before implementing):**
+- **Idempotency key, not a unique reference:** references come from external systems, may repeat or be missing, and a constraint cannot return the original result.
+- **New table `ClaimPaymentIdempotency` (script 008)** rather than columns on `ClaimPayment`, so the payment row stays a domain record and the original response can be stored. PK `(ClaimId, IdempotencyKey)` (database guarantee of one payment per key and claim), unique `PaymentId`, binary collation (case-sensitive keys), `ResponseJson` snapshot.
+- **Header `Idempotency-Key`, optional** (backward compatible), 1–100 visible ASCII characters.
+- **Order inside the transaction:** claim-row lock, then key lookup, then the row-version check, so a retry with the now-stale row version is still replayed and concurrent same-key requests are serialized by the existing lock.
+- **"Same request"** = same amount, payment status and trimmed reference. The row version is excluded (it is a precondition, not payment content), so a client that reloaded and resent with the same key gets the replay instead of a duplicate. Compared against the stored snapshot, so no request-hash column was needed.
+- **Replay** returns the original `201` body with `replayed: true` and header `Idempotent-Replayed: true`. Only successful requests are stored. Reuse with a different payload is `409 IdempotencyKeyReused`.
+- Keys are scoped to a claim. Stored keys are not purged (recorded as a limitation).
+
+**Tests:** validator unit tests for the key format; SQL Server integration tests for retry (same payment ID and response, one payment, one key row), replay after later payments (original snapshot, not the current state), four reused-key payloads (`409`, nothing written), a failed request not storing its key, a 5-way same-key race (one payment, four replays), a lock test (a same-key request waits on the claim lock while another transaction records the key, then replays it), claim scoping and case sensitivity, and the primary key rejecting a duplicate inserted through the repository (SQL error 2627). API tests: replay with header and identical payment ID and row version; reused key `409`; invalid key `400`. Schema tests updated for the seventh table.
+
+---
+
+### 2026-12-13 — Centralized error handling
+
+**Prompt (summary):** sent by the user while the idempotency work was in progress: "implement error handling in this. how u gonna handle errors."
+
+**AI inspection first:** expected outcomes were already values (`ServiceResult` mapped to 400/404/409 `ProblemDetails`); transactions roll back on exceptions (`UnitOfWorkTransactions`); but any exception (SQL errors, a broken `ClaimStatusInvariant`) reached ASP.NET Core's default handling: a bare `500` outside Development, the developer exception page in Development. `src/ProtectYou.API/Middleware/` held only `.gitkeep`.
+
+**AI decisions (not put to the user):**
+- **`GlobalExceptionHandler : IExceptionHandler`** (built into .NET 8, no package), registered with `AddProblemDetails` so every error body is `application/problem+json` with `traceId`; `UseExceptionHandler` first in the pipeline, plus `UseStatusCodePages` for empty 404/405 responses. Exception messages, SQL and stack traces are logged, never returned, in any environment.
+- **Classification in Infrastructure** (`DatabaseError.Classify`, searches inner exceptions) so the API does not depend on SQL Server error numbers: transient (1205, 1222, -2) → `503 TransientDatabaseError` with `Retry-After: 1`; unavailable (4060, 18456, network errors) → `503 DatabaseUnavailable` with `Retry-After: 30`; unique violations (2627, 2601) → `409 DuplicateRecord`; anything else → `500 UnexpectedError`. A client-aborted request → `499`, logged at Information.
+- **No automatic server-side retry** of transient errors: a retry would re-run business checks the client has not seen; clients retry (payments safely, with the idempotency key).
+
+**Tests:** `DatabaseErrorTests` provokes real SQL Server errors on the test database (duplicate key 2627, command timeout -2, missing database 4060, divide by zero 8134 → not classified, wrapped exception, non-SQL exception). `ErrorHandlingTests` hosts the real API: a database that cannot be opened → `503` with `Retry-After`, `code`, `traceId`, and no SQL message or database name in the body; a throwing service (test double registered with `ConfigureTestServices`) → `500 UnexpectedError` without the exception message; unknown route → `404` problem details. Deadlock (1205) was not provoked in a test.
+
+---
+
+### 2026-12-13 — Payment status lifecycle
+
+**Prompt (summary):** a pending payment cannot later be completed or failed. Add the smallest appropriate solution: an endpoint to update a payment's status, Pending → Completed or Failed only, terminal statuses final, recalculate settlement and the claim status on completion, payment, claim and history in one transaction, row-version protection, tests for valid and invalid transitions, stale row versions, rollback and concurrent updates. Explain the endpoint and DTOs before implementing; no commit. (The user also stopped the AI's repeated test runs investigating an intermittent test failure; see below.)
+
+**AI inspection first:** no row version on `ClaimPayment`; `IClaimPaymentRepository.UpdateStatusAsync` existed, unguarded, used only by a repository test; every payment write already locks the claim row and moves the claim's row version; `ClaimHistoryField` had no payment value (CHECK 1–6).
+
+**AI decisions (explained to the user before implementing):**
+- **`POST /api/v1/claims/{claimId}/payments/{paymentId}/status`**, request `UpdatePaymentStatusRequest` (`paymentStatus` 2 or 3, optional `paymentReference` that replaces the stored one when supplied, optional `reason` ≤ 300, the **claim's** `rowVersion`), response `PaymentStatusUpdateResult` (payment, previous payment status, previous and new claim status, approved/settled/remaining, `updatedOn`, `rowVersion`). Implemented in the existing `ClaimPaymentService`.
+- **Concurrency without a schema change:** the claim's row version and the claim-row update lock (shared with payment recording) cover payments as part of the claim aggregate; the repository update became compare-and-set (`WHERE … AND ClaimId = @ClaimId AND PaymentStatus = @ExpectedStatus`) as a second guard.
+- **Rules:** Pending is never a target (`400`); a final payment is `409 InvalidPaymentStatusTransition`; a payment of another claim is `404 PaymentNotFound`; completing needs a payable claim (`409 PaymentNotAllowed`) and is checked against the approved amount at completion (`409 PaymentLimitExceeded`), because pending amounts were never limited; failing is allowed in any claim status and changes no amounts. The claim row is updated on every change so its row version moves on.
+- **Audit (schema change, script 009):** `ClaimHistoryField.PaymentStatus = 7`, `CK_ClaimHistory_FieldName` widened to 1–7, so every payment status change is recorded even when the claim status does not change; the reason names the payment, amount and ID, then the client's reason (hence the 300-character limit inside the 500-character column).
+
+**Intermittent test failure (found, not fixed):** during the idempotency work, `ClaimWorkflowIntegrationTests.Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim` failed once in three integration runs. Cause found by reading the code: history is ordered by `ActionTakenOn, ClaimHistoryId`, two entries written back to back can share an `ActionTakenOn`, and the tie-breaker is a random GUID. This is the existing known limitation; it also affects the new PaymentStatus + Status entries. Proposed fix (needs a schema change, not made without the user's decision): an increasing `BIGINT IDENTITY` column on `ClaimHistory` as the tie-breaker.
+
+**Tests:** unit tests for every payment-status pair, terminal statuses and the validator; SQL Server integration tests for completion (partial and full settlement, both history entries, reference replaced or kept), failure (no settlement, one history entry), the four terminal transitions (`409`, nothing written), Pending as a target (`400`), completion above what remains (`409`, payment stays Pending), payment of another claim and missing claim (`404`), stale row version (`409`), rollback when the history insert fails (payment, claim and totals unchanged), concurrent completions of two pending payments that together exceed the approved amount (one succeeds), and three concurrent changes of the same payment (applied exactly once). One API test covering `400`, `404`, `200` shape and `409` for a second change. Repository test updated for the compare-and-set.
+
+**Also updated:** README (endpoints, payment lifecycle, idempotency, error handling, error codes, schema, upgrade note for 008 and 009, limitations), the setup script (008, 009 and the widened CHECK), the `.http` examples.
+
+**Outcome:** pending user review (uncommitted). Not exercised manually against the `ProtectYou` database; scripts 008 and 009 not applied there by the AI.
+
+---
+
+### 2026-12-13 — Error-handling review and consistent claim details
+
+**Prompt (summary):** implement centralized ProblemDetails exception handling; never expose SQL, connection strings, stack traces or exception details in production; keep the 400/404/409 contracts; log unexpected exceptions; review whether claim details can be read consistently with a suitable transaction or isolation strategy, without unnecessary abstractions or excessive locking; add tests; explain the consistency trade-offs before implementing; no commit.
+
+**AI inspection first:** the centralized handler had already been built in the previous change (`GlobalExceptionHandler`, `DatabaseError.Classify`), so items 1–4 were reviewed rather than rebuilt. Gaps found: the tests ran only in the `Testing` environment, so nothing proved the handler answers before ASP.NET Core's developer exception page in Development; logging was untested; no test covered the 400/404 contracts together with the new handler. `ClaimDetailsService` ran seven queries with no transaction.
+
+**Consistency trade-offs (explained to the user before implementing):** READ COMMITTED with separate queries or one batch is not consistent across queries; `READ_COMMITTED_SNAPSHOT` is per statement and changes every reader; REPEATABLE READ or SERIALIZABLE would hold shared locks that make payment writers wait and could deadlock with their `UPDLOCK`; comparing the claim row version before and after relies on every child write touching the claim row. **Chosen: one SNAPSHOT transaction for the details read only** (no shared locks, one point in time), at the cost of the tempdb version store and a database option.
+
+**AI decisions:**
+- `IUnitOfWork.BeginTransactionAsync(IsolationLevel, …)` overload (the existing method is unchanged) and an optional isolation level on the existing `ExecuteInTransactionAsync` helper; no new abstraction. Writes keep READ COMMITTED.
+- Script `010_Enable_Snapshot_Isolation.sql` (`ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON`, guarded), also in the setup script. Recorded risk: the user's `ProtectYou` database returns `500` on claim details until 010 is run.
+- `GET …/payments` and `GET …/history` left unchanged (reasons in the README).
+- The existing `ConcurrentEditClaimRepository` test double now takes the concurrent write as a parameter, instead of adding a second double.
+
+**Tests:** a SQL Server test commits a payment, claim status change and history entry on another connection right after the details read has read the claim (5-second timeout, so a lock held by the reader would fail the test): the response contains none of it, the writer was not blocked, and the next read contains all of it. **Checked to detect the problem:** with the read temporarily switched back to READ COMMITTED, the test failed (`Assert.Empty() Failure`, the concurrent payment was included); restored, it passed. A schema test checks the snapshot option. API tests: the `500` body in **Production and Development** has exactly `type`, `title`, `status`, `detail`, `traceId`, `code` and no exception message, type or class name; the handler logs it once at Error with the exception; an unavailable database is logged at Warning with the `SqlException`; `400` (model binding) and `404` (`ClaimNotFound`) keep their shapes and `traceId`.
+
+**Outcome:** pending user review (uncommitted). Script 010 not applied to the `ProtectYou` database by the AI.
 
 ---
 
@@ -396,6 +619,12 @@ The user approved the AI's plan for `GET /api/v1/claims` with mandatory adjustme
 - Literal LIKE escaping verified for `%`, `_`, `[` and `\`.
 - The existing unbounded list methods left unchanged.
 - Cancellation tokens propagated end to end.
+
+### Milestone 2 brief corrected by the AI's findings (2026-12-13)
+
+- The brief referred to an "existing development identity stub"; none existed. Rather than invent one silently, the AI asked; the user chose the `X-Adjuster-Id` header design. It was later changed to a configured development user with the header as a Development-only override (see the `IUserContext` entry).
+- The brief's matrix-only rule would have let status contradict the amounts in the standards; the user chose to add amount requirements.
+- The brief's request carried a `reason` with nowhere to store it; the AI added `ClaimHistory.Reason` (script 007) rather than drop it. This schema change was not asked about separately and should be reviewed.
 
 ### Suggestions rejected by the user
 
@@ -502,6 +731,96 @@ The API instance from an earlier task (PID 44432, `dotnet bin\Debug\net8.0\Prote
 | Test database cleanup | `SELECT COUNT(*) FROM sys.databases WHERE name LIKE 'ProtectYou[_]IntegrationTests[_]%'` on LocalDB | 0 |
 | Manual call of `GET /api/v1/claims` against the `ProtectYou` database | Not attempted | **Not run.** The `ProtectYou` database has no schema, and the user has previously chosen not to touch it |
 
+### 2026-12-13 — Milestone 2: Claim details and status transitions
+
+An API instance started from Visual Studio (PID 1736, also locked by Visual Studio PID 8480) was running and locked `src/ProtectYou.API/bin`. The AI did not start or stop it.
+
+| Check | Command / method | Result |
+|---|---|---|
+| Baseline before changes (run during the review earlier the same day, same commit `05c282e`) | `dotnet build ProtectYou.sln --artifacts-path <temp>`; `dotnet test … --filter "Category!=Integration"` | Build 0 errors, 3 existing CS8765 warnings; 109 passed (41 Application, 52 Infrastructure unit, 16 API) |
+| Application tests | `dotnet test tests/ProtectYou.Application.Tests --artifacts-path <temp>` | **251 passed**, 0 failed on the first run |
+| Infrastructure tests (unit + SQL Server) | `dotnet test tests/ProtectYou.Infrastructure.Tests --artifacts-path <temp>` | **107 passed**, 0 failed on the first run |
+| API tests | `dotnet test tests/ProtectYou.API.Tests --artifacts-path <temp>` | **37 passed**, 0 failed on the first run |
+| Solution build (as requested) | `dotnet build ProtectYou.sln` | **Failed for an environmental reason, not compilation:** 6 errors MSB3027/MSB3021, because PID 1736 locks `ProtectYou.Core.dll`, `ProtectYou.Application.dll` and `ProtectYou.Infrastructure.dll` in `src/ProtectYou.API/bin`. No compiler errors |
+| Solution build | `dotnet build ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts` | Succeeded: 0 errors, 3 warnings (the existing CS8765 warnings in `FakeDatabase.cs`) |
+| Full test run | `dotnet test ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts --no-build` | **395 passed, 0 failed, 0 skipped**: Application.Tests 251, Infrastructure.Tests 107, API.Tests 37 |
+| SQL Server integration tests only | `dotnet test tests\ProtectYou.Infrastructure.Tests --filter "Category=Integration"` | **55 passed** against a throwaway LocalDB database, including the 7 new `ClaimWorkflowIntegrationTests` |
+| Test database cleanup | `SELECT COUNT(*) FROM sys.databases WHERE name LIKE 'ProtectYou[_]IntegrationTests[_]%'` | 0 |
+| Manual calls against the `ProtectYou` database | Not attempted | **Not run.** Script 007 has not been applied to `ProtectYou` |
+
+No test failed in this task, so no fixes were needed after the runs.
+
+### 2026-12-13 — `IUserContext` and LocalDB-backed API tests
+
+The Visual Studio API instance still locked `src/ProtectYou.API/bin`, so builds used a separate artifacts folder.
+
+| Check | Command / method | Result |
+|---|---|---|
+| Solution build | `dotnet build ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts` | Succeeded: 0 errors, 3 existing CS8765 warnings in `FakeDatabase.cs` |
+| Full test run | `dotnet test ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts --no-build` | **279 passed, 0 failed, 0 skipped**: Application.Tests 156, Infrastructure.Tests 107, API.Tests 16 (against a throwaway LocalDB database) |
+| Test database cleanup | `SELECT COUNT(*) FROM sys.databases WHERE name LIKE 'ProtectYou[_]IntegrationTests[_]%'` | 0 |
+| Manual calls against the `ProtectYou` database | Not run by the AI | Left to the user, by their choice |
+
+No test failed.
+
+### 2026-12-13 — One-file setup script
+
+All checks used throwaway LocalDB databases (`ProtectYou_SetupCheck_12475` and `…_Ref`), with the database name substituted in a scratch copy of the script; both were dropped afterwards (count of `ProtectYou[_]SetupCheck%` databases: 0). The `ProtectYou` database was not touched.
+
+| Check | Method | Result |
+|---|---|---|
+| Runs cleanly, twice | `sqlcmd -E -C -b -i` on the copy, two runs | Both exit 0; identical row counts: User 11, Policy 8, Claim 12, ClaimHistory 20, ClaimPayment 7, Document 9 |
+| Schema identical to the numbered scripts | A second database built from `database/001`–`007`; columns (type, length, precision, nullability, order), check/default/FK/PK/unique constraints with definitions, and index columns compared with `diff` | 106 lines each, identical |
+| Data obeys the API rules | SQL query per claim: amount requirement for its status, completed payments ≤ approved, incident date within the policy and before creation, latest status history equals the status, `UpdatedOn` equals the last history time, adjuster is of type Adjuster | All 12 claims pass |
+| Endpoints against the demo data | Built API (`--artifacts-path` output) started on port 5299 against the copy, `DevelopmentUser__UserId` = first demo adjuster; health, list, details and 12 status calls | `/health` 200; list returns demo claims; details of `CLM-2026-0009` show settled 10000, remaining 20000, USD. Transitions: 0001→UnderReview 200, 0003→Approved 200, 0004→PartiallyApproved 200, 0005→Approved 409 `StatusRequirementsNotMet`, 0006→UnderReview 200, 0007→Settled 409 `StatusRequirementsNotMet`, 0008→Settled 200, 0009→PartiallySettled 200, 0010→Settled 409 `StatusRequirementsNotMet`, 0011 and 0012→UnderReview 409 `InvalidStatusTransition`; a claimant ID in `X-Adjuster-Id` gave 400 `ActingUserId` |
+
+The API process started for this check was stopped afterwards. Solution build and tests were not re-run: no C# code changed (only `appsettings.Development.json`, the `.http` file and documentation).
+
+### 2026-12-13 — Milestone 3: Financial assessment, approval, payments and history
+
+The Visual Studio API instance may hold `src/ProtectYou.API/bin`, so all builds used a separate artifacts folder.
+
+| Check | Command / method | Result |
+|---|---|---|
+| Solution build | `dotnet build ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts` | Succeeded: 0 errors. One new warning (CS8602 in the new integration test) was fixed; the final build has only the 3 existing CS8765 warnings in `FakeDatabase.cs` |
+| Full test run | `dotnet test ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts --no-build` | **385 passed, 0 failed, 0 skipped** on the first run: Application.Tests 211, Infrastructure.Tests 152 (100 integration), API.Tests 22 |
+| Integration tests repeated (timing-sensitive lock and concurrency tests) | `dotnet test … --no-build --filter "Category=Integration"`, twice | Both runs: API.Tests 22 passed, Infrastructure.Tests 100 passed, 0 failed |
+| Test database cleanup | `SELECT COUNT(*) FROM sys.databases WHERE name LIKE 'ProtectYou[_]IntegrationTests[_]%'` | 0 |
+| Manual calls against the `ProtectYou` database | Not run by the AI | Left to the user |
+
+No test failed, so no fixes were needed after the runs.
+
+### 2026-12-13 — Status endpoint restricted to manual workflow transitions
+
+| Check | Command / method | Result |
+|---|---|---|
+| Solution build | `dotnet build ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts` | Succeeded: 0 errors, the 3 existing CS8765 warnings in `FakeDatabase.cs`. An earlier build failed (CS0117) because the old integration test still referenced the removed `StatusRequirementsNotMet`; fixed by replacing that test |
+| Full test run | `dotnet test ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts --no-build` | **412 passed, 0 failed, 0 skipped**: Application.Tests 221, Infrastructure.Tests 164, API.Tests 27 |
+| Test database cleanup | `SELECT COUNT(*) FROM sys.databases WHERE name LIKE 'ProtectYou_IntegrationTests_%'` | 0 |
+| Manual calls against the `ProtectYou` database | Not run by the AI | Left to the user |
+
+### 2026-12-13 — Payment idempotency, error handling and payment status lifecycle
+
+| Check | Command / method | Result |
+|---|---|---|
+| Build after idempotency and error handling | `dotnet build ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts` | 0 errors; one new CS8602 in a new test fixed; then only the 3 existing CS8765 warnings |
+| Full test run after idempotency and error handling | `dotnet test … --no-build` | **444 passed, 0 failed**: Application 230, Infrastructure 181, API 33 |
+| Integration tests repeated | `dotnet test … --no-build --filter "Category=Integration"`, twice | Run 1: API 33 passed; Infrastructure 128 passed, **1 failed** (`Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim`, history order with equal timestamps; see the journal entry). Run 2: all passed. A further loop to capture the failure output was stopped by the user |
+| Build after the payment status lifecycle | same build command | 0 errors, the 3 existing CS8765 warnings |
+| Full test run after the payment status lifecycle | `dotnet test … --no-build` | **475 passed, 0 failed, 0 skipped**: Application 246, Infrastructure 195, API 34 |
+| Setup script (now with 008, 009 and the 1–7 CHECK) | Copy with the database renamed to a throwaway `ProtectYou_SetupCheck_*`, run twice on LocalDB with `sqlcmd -b`, then dropped | Both runs exit code 0; 7 tables; `CK_ClaimHistory_FieldName` = `FieldName >= 1 AND <= 7`; 12 demo claims. (A first attempt from Git Bash failed before connecting, with a sqlcmd argument error; rerun from PowerShell.) |
+| Manual calls against the `ProtectYou` database | Not run by the AI | Left to the user |
+
+### 2026-12-13 — Error-handling review and consistent claim details
+
+| Check | Command / method | Result |
+|---|---|---|
+| Solution build | `dotnet build ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts` | 0 errors, the 3 existing CS8765 warnings |
+| Full test run | `dotnet test … --no-build` | **480 passed, 0 failed, 0 skipped**: Application 246, Infrastructure 197, API 37 |
+| The snapshot test detects inconsistency | Read temporarily switched to READ COMMITTED, only that test run, then restored | Failed as expected (`Assert.Empty() Failure`); passed again after the restore |
+| Setup script with 010 | Renamed throwaway copy, run twice on LocalDB, then dropped | Both runs exit 0; `snapshot_isolation_state_desc` = `ON`; 7 tables; 12 claims |
+| Manual calls against the `ProtectYou` database | Not run by the AI | Left to the user |
+
 ### Automated tests
 
 `tests/ProtectYou.Infrastructure.Tests`. Test counts so far:
@@ -512,6 +831,38 @@ The API instance from an earlier task (PID 44432, `dotnet bin\Debug\net8.0\Prote
 - **64** after the database layer task: 34 unit tests and 30 SQL Server integration tests.
 - 75 after the AutoMapper task (first run in the following task).
 - **100** after the Claims Listing API: 52 unit tests and 48 SQL Server integration tests. The solution total is **157**, including `ProtectYou.Application.Tests` (41) and `ProtectYou.API.Tests` (16).
+- **107** after Milestone 2: 52 unit tests and 55 SQL Server integration tests. The solution total is **395**: `ProtectYou.Application.Tests` 251 (theories over every status pair account for most of the increase) and `ProtectYou.API.Tests` 37.
+- **107** after the `IUserContext` change (unchanged). The solution total is **279**: `ProtectYou.Application.Tests` 156 (service tests removed; rule tests kept) and `ProtectYou.API.Tests` 16 (list endpoint only, now against LocalDB).
+- **152** after Milestone 3: 52 unit tests and 100 SQL Server integration tests (45 new in `ClaimFinancialIntegrationTests`). The solution total is **385**: `ProtectYou.Application.Tests` 211 and `ProtectYou.API.Tests` 22.
+- **164** after restricting the status endpoint: 52 unit tests and 112 SQL Server integration tests. The solution total is **412**: `ProtectYou.Application.Tests` 221 and `ProtectYou.API.Tests` 27.
+- **181** after payment idempotency and error handling; solution total **444** (Application 230, API 33).
+- **195** after the payment status lifecycle; solution total **475** (Application 246, API 34).
+- **197** after the error-handling review and consistent claim details; solution total **480** (Application 246, API 37).
+
+Milestone 3 coverage (the requested scenarios):
+- Negative and zero amounts: validator unit tests. A zero liability is accepted; a zero approval or payment is rejected.
+- Approval above the estimated liability, above the claimed amount, without an assessment, full and partial: integration tests (and an API test for the first).
+- Pending and failed payments, partial and full settlement, the cumulative limit, rejected, settled and unapproved claims, stale row versions, and rollback after a failed history insert: integration tests.
+- Concurrent payments: a lock-blocking test and a 5-request race (integration).
+- Settled and remaining calculations: rule tests, integration and API.
+- Duplicate payment references: not applicable, because the schema has no uniqueness.
+
+Milestone 2 coverage (the 12 requested scenarios). **Revised after the `IUserContext` change:** the service and API tests named below were deleted at the user's request. What remains: scenarios 5–7 and 9 by the rule and validator tests (`ClaimStatusTransitionsTests`, `UpdateClaimStatusRequestValidatorTests`); 1–4, 10, 11 and 12 by `ClaimWorkflowIntegrationTests` against SQL Server, plus `ClaimSettlementTests` for 4; 8 (missing claim) and every HTTP status code and response shape for the two endpoints are checked manually only. The original table, as first implemented:
+
+| # | Scenario | Where |
+|---|---|---|
+| 1 | Details found | `ClaimDetailsServiceTests`, `ClaimWorkflowIntegrationTests`, API `GetDetails_ExistingClaim_Returns200WithTheDetailShape` |
+| 2 | Details not found | Service, integration and API (`404` `ClaimNotFound`); malformed and empty IDs give `400` |
+| 3 | Related data, only for the requested claim | Service (in memory) and integration (SQL Server, with a second claim's payments, documents and history present) |
+| 4 | Settled and remaining amounts | `ClaimSettlementTests`, service and integration (completed only; remaining null without approval) |
+| 5 | Every allowed transition (11) | `ClaimStatusTransitionsTests` and `ClaimStatusServiceTests` theories, with amounts that meet each status's requirements |
+| 6 | Every invalid transition (53 pairs, including same-status) | Same two classes; amounts deliberately satisfy the requirements, so only the matrix rejects |
+| 7 | Terminal statuses | Rules and service (`detail` says the status is terminal); API `409` |
+| 8 | Missing claim | Service (`404`, rolled back) and API |
+| 9 | Invalid status value | Validator (0, 9, −1), service (0, 9, 99) and API (`99`, `0`, a name, missing) |
+| 10 | RowVersion conflict | Service (stale token; update returning false); integration with real ROWVERSION (stale token after another change; a row changed between read and write); API `409 ConcurrencyConflict` |
+| 11 | History entry on success | Service (actor, field, old and new names, trimmed reason) and integration (row read back from SQL Server) |
+| 12 | Rollback when the history insert fails | Service (rollback called, commit not, exception rethrown, rollback not cancellable) and integration (a real foreign-key violation leaves status, row version and `UpdatedOn` unchanged, with no history row) |
 
 Claims Listing API coverage:
 
@@ -600,11 +951,11 @@ Tests from the first run:
   - A missing or blank connection string throws.
 - **`SqlConnectionFactory`:** returns a new, closed `SqlConnection` on each call.
 
-Not covered: business rules (status transitions, approval status, cumulative payment limit). They are not implemented yet; they belong to the planned Application services.
+Status transitions and the approval and settlement amount requirements are covered from Milestone 2; the assessment, approval, cumulative payment limit and payment-driven settlement from Milestone 3.
 
 ### Manual testing
 
-See the runtime checks in the tables above. `GET /api/v1/claims` has not been called manually; it is covered by the automated HTTP and SQL Server tests only.
+See the runtime checks in the tables above. None of the claim endpoints has been called manually by the AI against the `ProtectYou` database (the demo-data check of the setup script called the list, details and status endpoints on a throwaway copy). The list endpoint is covered by API tests against LocalDB; the details and status endpoints by the SQL Server integration tests and rule tests, with HTTP-level checks left to the user's manual testing against LocalDB.
 
 ---
 
