@@ -4,7 +4,7 @@ A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-f
 
 **Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
-> **Status: Milestone 2 — Claim details and status transitions in place.** The .NET solution builds. SQL scripts for six tables (plus one additive change), Core entities and enums, Dapper repositories and a Unit of Work are implemented and tested against SQL Server (LocalDB), with a `/health` endpoint. Three business endpoints are implemented end to end and covered by unit, SQL Server integration and HTTP tests: `GET /api/v1/claims` (filtered, paginated list), `GET /api/v1/claims/{claimId}` (full claim details) and `POST /api/v1/claims/{claimId}/status` (validated status transition with audit history and optimistic concurrency). Financial assessment, payments, documents, repairer communication and the frontend do not exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+> **Status: backend Milestone 3 complete; Angular frontend scaffolded.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change) and history, with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, routing, environment configuration, typed API services and error interceptor, but no claim screens yet. Documents, repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
 ---
 
@@ -71,7 +71,7 @@ Dapper keeps SQL explicit. The caseload view is a filter-heavy query problem (st
 
 Trade-off accepted: LocalDB is Windows-only and single-user. Pointing at a full SQL Server instance only requires a different connection string.
 
-### Why Angular 19 (Planned)
+### Why Angular 19
 
 - The workbench is a line-of-business app with deep routes and heavy forms. Angular's standalone components, DI, lazy-loaded feature routes and typed reactive forms match that shape.
 - Strict TypeScript end-to-end, with typed request and response models for the API contract.
@@ -134,16 +134,17 @@ ProtectYou/
 │   │   ├── Entities/              User, Policy, Claim, ClaimHistory, ClaimPayment, Document
 │   │   ├── Enums/                 UserType, PolicyStatus, ClaimStatus, PaymentStatus, ClaimHistoryField
 │   │   └── Constants/
-│   └── ProtectYou.Infrastructure/
-│       ├── Data/                  IDbConnectionFactory, SqlConnectionFactory, ProtectYouDbContext, DatabaseHealthCheck
-│       ├── Models/                Internal row types: DbUser, DbPolicy, DbClaim, DbClaimHistory,
-│       │                          DbClaimPayment, DbDocument, DbClaimListItem (claim-list projection)
-│       ├── Mapping/               DatabaseMappingProfile (Core entity ↔ Db model, Db row → list DTO, enums as SMALLINT)
-│       ├── Queries/               SQL text as constants: UserQueries, PolicyQueries, ClaimQueries,
-│       │                          ClaimHistoryQueries, ClaimPaymentQueries, DocumentQueries
-│       ├── Repositories/          Dapper implementations of the six repository interfaces
-│       ├── UnitOfWork/            UnitOfWork
-│       └── Extensions/            ServiceCollectionExtensions (AddInfrastructure)
+│   ├── ProtectYou.Infrastructure/
+│   │   ├── Data/                  IDbConnectionFactory, SqlConnectionFactory, ProtectYouDbContext, DatabaseHealthCheck
+│   │   ├── Models/                Internal row types: DbUser, DbPolicy, DbClaim, DbClaimHistory,
+│   │   │                          DbClaimPayment, DbDocument, DbClaimListItem (claim-list projection)
+│   │   ├── Mapping/               DatabaseMappingProfile (Core entity ↔ Db model, Db row → list DTO, enums as SMALLINT)
+│   │   ├── Queries/               SQL text as constants: UserQueries, PolicyQueries, ClaimQueries,
+│   │   │                          ClaimHistoryQueries, ClaimPaymentQueries, DocumentQueries
+│   │   ├── Repositories/          Dapper implementations of the six repository interfaces
+│   │   ├── UnitOfWork/            UnitOfWork
+│   │   └── Extensions/            ServiceCollectionExtensions (AddInfrastructure)
+│   └── ProtectYou.Web/            Angular 19 frontend (scaffold; see Frontend structure below)
 └── tests/
     ├── ProtectYou.Application.Tests/  Rules, validators, services, results and AddApplication tests (no database)
     │   └── Fakes/                 FakeClaimRepository
@@ -156,11 +157,37 @@ ProtectYou/
 
 The `ProtectYou/` folder at the root holds the original Visual Studio Web API template project. It is no longer part of the solution and can be deleted.
 
-Planned addition: `src/ProtectYou.Web/` (Angular 19), structured as described in Frontend engineering standards below.
+### Frontend structure (scaffold)
 
-### Frontend engineering standards (Planned frontend)
+`src/ProtectYou.Web/` is an Angular 19 CLI project (standalone components, strict TypeScript and strict templates, SCSS, Karma and Jasmine). No claim screens exist yet; the scaffold provides the structure and the API client layer they will use.
 
-The Angular frontend is not built yet. Its standards are defined before implementation in section 7 of `.cursor/skills/protectyou-engineering-standards/SKILL.md` ("Angular Frontend Engineering Standards"), which the always-applied Cursor rule makes mandatory for frontend work. In summary:
+```
+src/ProtectYou.Web/
+├── proxy.conf.json                Dev server: forwards /api to https://localhost:7097 (the API has no CORS policy)
+└── src/
+    ├── environments/              environment.ts (production), environment.development.ts: apiBaseUrl = /api/v1
+    ├── styles.scss                Design tokens, base typography, focus style, reduced motion
+    └── app/
+        ├── app.config.ts          provideRouter, provideHttpClient(withInterceptors([errorInterceptor]))
+        ├── app.routes.ts          Lazy routes: "" home page, "**" not-found page
+        ├── layouts/app-shell/     Skip link, header, labelled navigation, <main> with the router outlet
+        ├── components/            home/home-page, not-found/not-found-page (claim pages come next)
+        ├── models/                DTOs and enums mirroring the backend contract, by entity:
+        │                          claim/, payment/, policy/, user/, document/, common/ (PagedResultDto,
+        │                          ProblemDetailsDto, ApiError, ApiErrorCode)
+        ├── services/              ApiService (abstract), ClaimService, PaymentService
+        ├── interceptors/          errorInterceptor (functional)
+        └── pipes/                 claimStatusLabel, paymentStatusLabel
+```
+
+- **`ApiService`** is an abstract class with `inject(HttpClient)`, the base URL from `environment.apiBaseUrl`, and protected typed `get`, `post` and `put` methods (the only verbs the API uses). It encodes route segments and has no entity logic or error handling.
+- **`ClaimService`** covers list, details, status, financial assessment, approval and history; **`PaymentService`** covers payment history, recording (with a caller-supplied `Idempotency-Key`) and payment status changes. Every public method returns a typed `Observable<…Dto>`. There is no `DocumentService` or `UserService` because the API has no document or user endpoints.
+- **`errorInterceptor`** turns every `HttpErrorResponse` into an `ApiError` (`status`, the backend `code` as sent, `title`, `detail`, `fieldErrors`, `traceId`, `retryAfterSeconds`, `isNetworkError`) and rethrows it. It never shows a message itself; status `0` becomes a network error, and a body that is not ProblemDetails still produces an `ApiError` with a generic title.
+- **Models** follow the API's JSON exactly: camelCase properties, numeric enums with the backend values, dates as strings (`yyyy-MM-dd` for `DateOnly`), money as numbers, `rowVersion` as the backend's base64 string, optional values as `T | null`.
+
+### Frontend engineering standards
+
+The frontend follows section 7 of `.cursor/skills/protectyou-engineering-standards/SKILL.md` ("Angular Frontend Engineering Standards"), which the always-applied Cursor rule makes mandatory for frontend work. In summary:
 
 | Area | Standard |
 |---|---|
@@ -787,17 +814,14 @@ Not implemented (out of this task's scope): repairer communication, market refer
 
 ## Setup Instructions
 
-> **Placeholder.** Frontend steps will be added as they are implemented.
-
-What works today:
-
 ### Prerequisites
 
 - Windows (LocalDB is Windows-only)
 - .NET SDK capable of targeting .NET 8 (verified with SDK 9.0.301)
 - SQL Server: a default instance on `localhost` (used by both `appsettings` files), or LocalDB (`MSSQLLocalDB`) with a connection-string override. Both use Windows authentication. The `ProtectYou` database is created by the setup script below.
 - `sqlcmd` (or SSMS / Azure Data Studio) to run the schema scripts.
-- Node.js and Angular CLI (Planned, not yet used)
+- Node.js 18.19+, 20.11+ or 22 (verified with Node 22.12.0 and npm 11.0.0). No global Angular CLI is needed: the project uses its own Angular 19 CLI through `npm` and `npx` (a newer global `ng` is ignored inside the project).
+- Chrome, for the frontend unit tests (Karma runs it headless).
 
 ### Database connection
 
@@ -883,11 +907,28 @@ dotnet run --project src/ProtectYou.API --launch-profile https
 
 Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`. Claim list: `GET /api/v1/claims?pageNumber=1&pageSize=10`. Claim details: `GET /api/v1/claims/{claimId}`. Status change: `POST /api/v1/claims/{claimId}/status`. Assessment, approval, payments and history: `PUT …/financial-assessment`, `POST …/approval`, `POST`/`GET …/payments`, `GET …/history` (try them on demo claim `CLM-2026-0005`, which is UnderReview with no approved amount). The acting adjuster is `DevelopmentUser:UserId` in `src/ProtectYou.API/appsettings.Development.json` (or the `DevelopmentUser__UserId` environment variable); it defaults to a demo-data adjuster, so with a database made by the setup script nothing needs changing. With your own data, set it to the `UserId` of an adjuster in your database, otherwise the call returns `400` for `ActingUserId`. Examples are in `src/ProtectYou.API/ProtectYou.API.http`. The endpoints need the schema (including script 007) in the configured database.
 
+### Run the frontend
+
+Start the API first (`https` profile, above), then:
+
+```powershell
+cd src/ProtectYou.Web
+npm install
+npm start
+```
+
+Open `http://localhost:4200`. The dev server forwards `/api/...` to `https://localhost:7097` (`proxy.conf.json`, development certificate accepted). Other commands, from `src/ProtectYou.Web`:
+
+```powershell
+npm run build                                          # production build to dist/protectyou-web
+npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
+```
+
 ## Known Limitations
 
 > **Placeholder.** Will be expanded as implementation progresses.
 
-- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record and list) and history. There are no endpoints for documents or repairer communication, and no frontend.
+- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record and list) and history. There are no endpoints for documents or repairer communication. The Angular frontend is a scaffold (shell, routing, typed API services, error interceptor) with no claim screens.
 - Completed and Failed payments are final: there is no reversal or refund flow.
 - The `Idempotency-Key` header is optional, for backward compatibility. Without it, a blind retry is rejected by the row-version check (no duplicate), but a client that reloads the claim and resends can still record the payment twice. Making the key required is a one-line validator change once clients send it. Stored keys are never purged.
 - Recording a payment that does not change the claim's status (pending, failed, or a completed one while already PartiallySettled) has no claim-history entry; the payment row itself is the record. Payment **status changes** are recorded (`FieldName = PaymentStatus`).
@@ -908,7 +949,8 @@ Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:52
 - The `/health` endpoint has been verified as healthy against LocalDB in Development. The failure response (`503`) has not yet been observed against an unreachable server.
 - The test projects use the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
 - LocalDB-based setup is Windows-only.
-- The API has no CORS policy. The planned Angular frontend reaches it through the Angular dev-server proxy in development; serving the frontend from a different origin would need a CORS policy in the API.
+- The API has no CORS policy. The Angular frontend reaches it through the Angular dev-server proxy in development (verified on 2026-12-13 with read-only `GET` calls through the proxy); serving the frontend from a different origin would need a CORS policy in the API. The production environment assumes the API is served on the same origin as the app.
+- The frontend `ClaimService` and `PaymentService` are tested with `HttpTestingController` (URLs, methods, bodies, headers), not against the running API; no page uses them yet. Their DTOs were written from the backend classes by hand, and nothing generates or checks them automatically against the API contract.
 
 ### Known Limitation: Multi-Market Support
 

@@ -1,0 +1,22 @@
+<a class="skip-link" href="#main-content">Skip to main content</a>
+
+<header class="app-header">
+  <a class="brand" routerLink="/">
+    <span class="brand-name">ProtectYou</span>
+    <span class="brand-product">Claims Workbench</span>
+  </a>
+
+  <nav class="app-nav" aria-label="Main">
+    <ul>
+      <li>
+        <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page">
+          Workbench
+        </a>
+      </li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main-content" class="app-main" tabindex="-1">
+  <router-outlet />
+</main>

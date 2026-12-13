@@ -1,0 +1,61 @@
+/* Global styles: design tokens, base typography and resets only. Component styles stay in their components. */
+
+:root {
+  --color-primary: #1f3a5f;
+  --color-on-primary: #ffffff;
+  --color-surface: #ffffff;
+  --color-background: #f5f7fa;
+  --color-text: #1b1f24;
+  --color-text-muted: #4a5561;
+  --color-border: #d0d7de;
+  --color-focus: #0b62d6;
+  --color-error: #b42318;
+  --color-success: #1a7f37;
+
+  --space-xs: 0.25rem;
+  --space-sm: 0.5rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2rem;
+
+  --radius: 4px;
+  --font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-family);
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--color-text);
+  background: var(--color-background);
+}
+
+a {
+  color: var(--color-primary);
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

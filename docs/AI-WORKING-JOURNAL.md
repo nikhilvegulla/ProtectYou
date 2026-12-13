@@ -616,7 +616,46 @@ The required order was Application, then Infrastructure, then API and DI, then t
 
 **Validation:** documentation only; no code was built or tested. Checked that the skill's other sections are unchanged and that the files keep their CRLF line endings.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** committed (`08ced6f`–`12780b1`) and pushed to `main` after user review.
+
+---
+
+### 2026-12-13 — Angular 19 frontend scaffold
+
+**Prompt (summary):** scaffold the Angular 19 frontend following the new standards: strict TypeScript, standalone components, SCSS, `components/`, `models/`, `services/`, `pipes/`, `interceptors/`; an abstract `ApiService`; entity services only where backend functionality exists; environment-based API URL; a functional error interceptor that preserves ProblemDetails and codes without automatic toasts; routing and an application shell. Inspect the real backend contracts first; no claim features, no backend changes, no unnecessary libraries, no NgRx, no fake API responses, no commit. Run the build and stop for review.
+
+**AI inspection first:** read `ClaimsController`, every Application DTO, the Core enums, the request validators, `GlobalExceptionHandler`, `ErrorHandlingExtensions`, `Program.cs` and `launchSettings.json`. Findings that shaped the code: JSON is camelCase with numeric enums (no string enum converter); `byte[] RowVersion` is a base64 string and `DateOnly` is `yyyy-MM-dd`; every write request (including payment status changes) carries the **claim's** `rowVersion`; errors are ProblemDetails with `code` and `traceId` extensions, `400` validation problems carry `errors` but no `code`, and `503` carries `Retry-After`; the `https` profile listens on `https://localhost:7097`; there is no CORS policy and no document or user endpoint.
+
+**Tooling:** the globally installed Angular CLI is 21.1.1, so the project was created with `npx @angular/cli@19 new` (no SSR, SCSS, routing, strict, no git) to stay on Angular 19 (`@angular/*` 19.2, CLI 19.2.27, TypeScript 5.7), then `ng generate environments`.
+
+**What was built (AI-generated, reviewed against the standards):**
+- `services/api.service.ts`: abstract `ApiService` (`inject(HttpClient)`, `environment.apiBaseUrl`, protected typed `get`/`post`/`put`, `segment()` URL-encoding helper). No PATCH or DELETE because no endpoint uses them.
+- `ClaimService` (list, details, status, financial assessment, approval, history) and `PaymentService` (payment history, record with a caller-supplied `Idempotency-Key`, payment status change). Explicit `Observable<…Dto>` return types. The list query sends only filters that have a value.
+- 28 model files under `models/claim`, `payment`, `policy`, `user`, `document`, `common`, named `<backend name>Dto`, with readonly response properties and numeric enums copied from the backend (`ClaimStatus`, `PaymentStatus`, `PolicyStatus`, `ClaimHistoryField`). `ApiError`, `ApiErrorCode` (string enum of every backend code) and `ProblemDetailsDto` in `models/common`.
+- `interceptors/error.interceptor.ts`: converts `HttpErrorResponse` to `ApiError` and rethrows; reads the untrusted body field by field; status `0` becomes a network error; non-ProblemDetails bodies still produce an `ApiError`; no toasts, no swallowing.
+- `layouts/app-shell` (skip link, header, labelled navigation, `<main>` with the router outlet), lazy routes to a home page and a not-found page, `claimStatusLabel` and `paymentStatusLabel` pipes, global design tokens and focus styles in `styles.scss`.
+- `proxy.conf.json` wired into `angular.json` `serve.options`; both environments use `apiBaseUrl: '/api/v1'`.
+- The CLI's boilerplate `app.component.html`/`.scss` were removed and its README replaced with a short pointer to the root README.
+
+**Decisions:**
+- **Services but no screens.** The brief's "only where backend functionality exists" was read as: create `ClaimService` and `PaymentService` now (their endpoints exist), with no `DocumentService` or `UserService` (no endpoints). "Do not implement the actual claims features" was read as: no claim pages, forms or state yet.
+- **Pipes added now** because the `pipes/` folder was requested and the standards forbid empty folders; status labels are the first pipes every claim screen needs.
+- **`models/policy/`** was added alongside the example folders, because `ClaimPolicySummaryDto` and `PolicyStatus` belong to neither claim nor user.
+- **`ApiError.code` stays `null`** when the backend sends no code (validation `400`, network failure) rather than inventing frontend codes; `isNetworkError` identifies network failures.
+- **No new packages** beyond what `ng new` installs (Angular 19, RxJS, zone.js, Karma and Jasmine).
+
+**Validation (executed):**
+
+| Check | Result |
+|---|---|
+| `npx ng build` (production) | Succeeded; initial bundle 256.60 kB raw (73.69 kB transfer), two lazy page chunks, no warnings |
+| `npx tsc -p tsconfig.spec.json --noEmit` and `npx tsc --noEmit -p tsconfig.json` (type-checks the services and models that no page imports yet, which `ng build` does not) | No errors |
+| `npx ng test --watch=false --browsers=ChromeHeadless` | 26 of 26 passed (services with `HttpTestingController`, interceptor, pipes, shell, routes, not-found page, root component) |
+| `ng serve` on port 4300 with the user's running API, read-only `GET` calls through the proxy | App shell `200`; `/api/v1/claims?pageSize=1` `200` with JSON; unknown claim `404` ProblemDetails with `code: ClaimNotFound` and `traceId`. The dev server was stopped afterwards. |
+
+No backend code changed. No write calls were made to the API.
+
+**Outcome:** pending user review (uncommitted). Features are not started, as instructed.
 
 ---
 
