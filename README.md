@@ -156,7 +156,24 @@ ProtectYou/
 
 The `ProtectYou/` folder at the root holds the original Visual Studio Web API template project. It is no longer part of the solution and can be deleted.
 
-Planned addition: `src/ProtectYou.Web/` (Angular 19, organised by feature under `core/`, `shared/` and `features/`).
+Planned addition: `src/ProtectYou.Web/` (Angular 19), structured as described in Frontend engineering standards below.
+
+### Frontend engineering standards (Planned frontend)
+
+The Angular frontend is not built yet. Its standards are defined before implementation in section 7 of `.cursor/skills/protectyou-engineering-standards/SKILL.md` ("Angular Frontend Engineering Standards"), which the always-applied Cursor rule makes mandatory for frontend work. In summary:
+
+| Area | Standard |
+|---|---|
+| Technology | Angular 19, TypeScript strict mode, standalone components, typed Reactive Forms, RxJS, signals for local UI state, SCSS. No NgRx or UI library without a documented reason. |
+| Folder structure | `src/app/` has `components/`, `models/`, `services/`, `pipes/`, `interceptors/`, `guards/`, `layouts/`, each grouped by entity or feature inside (for example `components/claims/claim-list-page/`, `models/claim/claim-details.dto.ts`). Routed components use a `-page` suffix and are lazy-loaded. |
+| Models | DTOs mirror the backend contract and are named `<backend name>Dto` (`ClaimDetailsDto`, `UpdateClaimStatusRequestDto`). Enums are numeric with the backend's values (the API returns numbers). Dates stay ISO strings; money is displayed as returned and never recalculated; `rowVersion` is sent back unchanged. |
+| API access | An abstract `ApiService` wraps `HttpClient` (`inject()`, base URL from `environment.apiBaseUrl`, protected typed generic methods for the verbs actually used). `ClaimService`, `PaymentService`, `DocumentService` and `UserService` extend it, each created only when its backend endpoints exist. Components never call `HttpClient`. Every public service method declares an explicit `Observable<T>` return type; no `any`. |
+| Components | Standalone, `OnPush`, `inject()`, signal inputs and outputs, `@if`/`@for`/`@switch` with `track` on stable IDs, `async` pipe, `toSignal` or `takeUntilDestroyed`. Explicit loading, error, empty and success states. No business logic in templates. |
+| Errors | A functional error interceptor converts every HTTP error into a typed `ApiError` (status, preserved ProblemDetails `code`, title, detail, field errors, `traceId`, `Retry-After`) and rethrows it. No automatic toasts: components handle expected `400`/`404`/`409` errors in context. No authentication interceptor. |
+| Payments | `PaymentService` sends an `Idempotency-Key` generated once per form submission (`crypto.randomUUID()`) and reused on retry. |
+| Local development | `apiBaseUrl` is `/api/v1`, forwarded by the Angular dev-server proxy to the API (`https://localhost:7097`), because the API has no CORS configuration. |
+| Accessibility | Semantic HTML, a label for every control, keyboard navigation, `aria-live` for asynchronous messages, no status conveyed by colour alone. |
+| Testing | Angular CLI defaults (Karma, Jasmine, `TestBed`): component tests, service tests with `HttpTestingController`, interceptor tests, form validation tests and component-level workflow tests (status change with `409` reload, payment with idempotent retry). Browser end-to-end tests are deferred (they need a new package). |
 
 ### Project dependencies
 
@@ -891,6 +908,7 @@ Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:52
 - The `/health` endpoint has been verified as healthy against LocalDB in Development. The failure response (`503`) has not yet been observed against an unreachable server.
 - The test projects use the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
 - LocalDB-based setup is Windows-only.
+- The API has no CORS policy. The planned Angular frontend reaches it through the Angular dev-server proxy in development; serving the frontend from a different origin would need a CORS policy in the API.
 
 ### Known Limitation: Multi-Market Support
 
