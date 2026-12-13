@@ -596,6 +596,30 @@ The required order was Application, then Infrastructure, then API and DI, then t
 
 ---
 
+### 2026-12-13 — Angular frontend engineering standards (documentation only)
+
+**Prompt (summary):** before implementing the Angular frontend, define explicit frontend standards: Angular 19, strict TypeScript, standalone components, Reactive Forms, RxJS, SCSS; a type-first folder structure (`components/`, `models/`, `services/`, `pipes/`, `interceptors/`, `guards/`, `layouts/`) grouped by entity inside; an abstract `ApiService` using `inject(HttpClient)` and an environment base URL, extended by `ClaimService`, `PaymentService`, `DocumentService` and `UserService`; explicit `Observable<T>` return types; OnPush components, signals, `takeUntilDestroyed`, `@if`/`@for`/`@switch` with `track`; a functional error interceptor that interprets ProblemDetails without automatic toasts and no auth interceptor; naming conventions; testing standards. Update the skill, the Cursor rule and the README; inspect first and propose conflicts; documentation only, no Angular code, no backend changes, no packages, no commit.
+
+**AI inspection first:** read `.cursor/skills/protectyou-engineering-standards/SKILL.md` (its section 7 already had Angular guidance with a feature-first `core/`/`shared/`/`features/` layout), `.cursor/rules/engineering-standards.mdc` and the README (line "Planned addition: `src/ProtectYou.Web/` … `core/`, `shared/` and `features/`"). Checked the backend contract the frontend will consume: enums are serialized as numbers (no string enum converter), there is no CORS configuration, `rowVersion` is base64, payments accept an `Idempotency-Key` header, errors are ProblemDetails with a `code` extension and `traceId`, and there are no user or document endpoints.
+
+**Conflicts and improvements proposed by the AI (applied; the user had asked for them to be proposed and then applied):**
+- The user's type-first folder structure **replaces** the earlier feature-first layout in the skill and the README; all other earlier frontend guidance was kept and merged into the new section.
+- `UserService` and `DocumentService` are created only when their backend endpoints exist (consistent with the existing "no placeholder implementations" rule).
+- `ApiService` implements only the HTTP verbs in use (GET, POST, PUT), resolving the tension between "GET, POST, PUT, PATCH and DELETE where needed" and "no unnecessary abstractions".
+- DTO naming `<backend contract name>Dto` (for example `UpdateClaimStatusRequestDto`), because the user's two examples used different patterns (`UpdateClaimStatusDto`, `ClaimStatusUpdateResultDto`).
+- Contract-driven rules: numeric enums with the backend's values, ISO date strings, money displayed as returned and never recalculated, `rowVersion` sent back unchanged, `Idempotency-Key` generated once per payment submission and reused on retry, `ApiError` model with preserved `code`, case-insensitive mapping of field errors (the backend returns both `NewStatus` and `claimId` style keys).
+- Local connectivity through the Angular dev-server proxy (`apiBaseUrl` `/api/v1`) because the API has no CORS; recorded as a README limitation instead of changing the backend.
+- Routed components under `components/<feature>/` with a `-page` suffix, lazy-loaded with `loadComponent`.
+- Testing with the Angular CLI defaults (Karma, Jasmine); workflow tests at component level with `HttpTestingController`; browser end-to-end tests deferred because they need a new package.
+
+**Changes:** skill section 7 rewritten as "Angular Frontend Engineering Standards" (7.1–7.13) and a pointer added in section 9 "Frontend tests"; sections 1–6 and 8–12 (backend, business rules, security, AI instructions, scope, definition of done) unchanged. The always-applied Cursor rule now names section 7 as mandatory for frontend work. README: the planned frontend line updated, a "Frontend engineering standards (Planned frontend)" summary added under Solution Architecture, and a CORS limitation added.
+
+**Validation:** documentation only; no code was built or tested. Checked that the skill's other sections are unchanged and that the files keep their CRLF line endings.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
 ## 6. AI Suggestions Rejected or Modified
 
 ### Microsoft.Data.SqlClient version (modified by the AI before acceptance)
