@@ -123,7 +123,11 @@ public sealed class DatabaseMappingTests
             AdjusterId = Guid.NewGuid(),
             ClaimedBy = Guid.NewGuid(),
             EstimatedLiability = 2_000m,
-            ApprovedAmount = null
+            ApprovedAmount = null,
+            AdjusterName = "Priya Raman",
+            ClaimantName = "Tom Hughes",
+            PolicyNumber = "POL-UK-0001",
+            CurrencyCode = "GBP"
         };
 
         ClaimListItem item = TestMappers.Mapper.Map<ClaimListItem>(row);
@@ -139,6 +143,10 @@ public sealed class DatabaseMappingTests
         Assert.Equal(row.ClaimedBy, item.ClaimedBy);
         Assert.Equal(row.EstimatedLiability, item.EstimatedLiability);
         Assert.Null(item.ApprovedAmount);
+        Assert.Equal(row.AdjusterName, item.AdjusterName);
+        Assert.Equal(row.ClaimantName, item.ClaimantName);
+        Assert.Equal(row.PolicyNumber, item.PolicyNumber);
+        Assert.Equal(row.CurrencyCode, item.CurrencyCode);
     }
 
     [Fact]

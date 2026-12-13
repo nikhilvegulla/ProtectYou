@@ -4,7 +4,7 @@ import { provideRouter } from '@angular/router';
 import { NotFoundPageComponent } from './not-found-page.component';
 
 describe('NotFoundPageComponent', () => {
-  it('explains the page does not exist and links back to the workbench', async () => {
+  it('explains the page does not exist and links back to the caseload', async () => {
     await TestBed.configureTestingModule({
       imports: [NotFoundPageComponent],
       providers: [provideRouter([])]
@@ -15,6 +15,6 @@ describe('NotFoundPageComponent', () => {
     const element: HTMLElement = fixture.nativeElement;
 
     expect(element.querySelector('h1')?.textContent).toContain('Page not found');
-    expect(element.querySelector('a')?.getAttribute('href')).toBe('/');
+    expect(element.querySelector('a')?.getAttribute('href')).toBe('/claims');
   });
 });

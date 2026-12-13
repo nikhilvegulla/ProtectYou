@@ -29,3 +29,24 @@ export function isApiError(value: unknown): value is ApiError {
     'isNetworkError' in value
   );
 }
+
+/**
+ * Returns the `ApiError` the interceptor produced, or a generic one for anything else that was thrown
+ * (for example a bug in client code), so components always have one error shape to render.
+ */
+export function toApiError(value: unknown): ApiError {
+  if (isApiError(value)) {
+    return value;
+  }
+
+  return {
+    status: 0,
+    code: null,
+    title: 'Something went wrong in the workbench.',
+    detail: 'Try again. If the problem continues, reload the page.',
+    fieldErrors: {},
+    traceId: null,
+    retryAfterSeconds: null,
+    isNetworkError: false
+  };
+}

@@ -38,6 +38,15 @@ public interface IClaimRepository
     Task<PagedResult<ClaimListItem>> SearchAsync(ClaimListCriteria criteria, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Counts the claims matching the filters of <paramref name="criteria"/>, grouped by status, in one query.
+    /// <see cref="ClaimListCriteria.Status"/> and paging are ignored.
+    /// </summary>
+    /// <returns>Counts keyed by status; statuses with no matching claims are absent.</returns>
+    Task<IReadOnlyDictionary<ClaimStatus, int>> CountByStatusAsync(
+        ClaimListCriteria criteria,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Inserts the claim. A new <see cref="Claim.ClaimId"/> is generated when it is empty.
     /// <see cref="Claim.CreatedOn"/> (UTC) and <see cref="Claim.RowVersion"/> are set from the database.
     /// </summary>

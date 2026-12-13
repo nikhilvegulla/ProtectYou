@@ -659,6 +659,139 @@ No backend code changed. No write calls were made to the API.
 
 ---
 
+### 2026-12-13 — Claims caseload (first frontend feature)
+
+**Prompt (summary):** build the Claims Caseload screen on the actual `GET /api/v1/claims` contract: title and description, summary cards from real data where supported, claim-number search, status, adjuster and incident-date filters, a claims table, server-side pagination, status badges and a View details action; loading, empty and error-with-retry states, clear filters, responsive and accessible. No invented fields or fabricated metrics, no mock data in the app, no claim details or other workflows, no backend change unless a genuine blocker is reported first, no commit.
+
+**AI inspection first:** re-read `ClaimsController.GetClaimsAsync`, `ClaimListQuery`, `ClaimListQueryValidator`, `ClaimListItem`, `PagedResult<T>`, `ClaimQueries.SearchClaims`/`CountClaims` and the claim-number escaping in `ClaimRepository`, the `User`/`Policy`/`Claim` scripts (all three foreign keys are `NOT NULL`) and section 7 of the standards.
+
+**Blockers reported before coding (AI), and the user's decisions:**
+1. The list returned only IDs (`adjusterId`, `claimedBy`, `policyId`) and no currency, so the table would show GUIDs and amounts without a currency across six markets. AI recommended extending the list response; **the user approved**.
+2. An adjuster filter needs a list of adjusters, and there is no endpoint for one. AI recommended a new `GET /api/v1/adjusters`; **the user rejected it**: defer the adjuster filter for the MVP, do not add an adjusters endpoint or `UserService`, keep claim number, status and incident-date filters, still show `adjusterName` in the table, and document the deferral as a deliberate scope decision.
+
+**Backend change (approved, additive):** `ClaimListItem` and `DbClaimListItem` gained `AdjusterName`, `ClaimantName`, `PolicyNumber` and `CurrencyCode`. `ClaimQueries.SearchClaims` now selects the page from `dbo.Claim` with the unchanged filter, order and `OFFSET`/`FETCH` in a derived table, then inner-joins only those rows to `dbo.[User]` (twice) and `dbo.Policy`. The filter fragment, `CountClaims`, the repository, service, validator and controller are unchanged; AutoMapper maps the new properties by name. Tests extended: the mapping unit test, the SQL Server search test (`Search_ByAdjuster_ReturnsOnlyThatAdjustersClaims_WithEveryListColumn`) and the API response-shape test (`Get_Returns200WithThePage_AndDefaultPaging`) now assert the four new fields.
+
+**Frontend (AI-generated, reviewed against the standards):**
+- `ClaimListItemDto` gained the four fields. `ClaimService.getStatusCounts` returns per-status counts from eight parallel single-row list requests (`forkJoin`, `totalCount`); it fails as a whole if any request fails.
+- Models: `CLAIM_STATUSES` and `isClaimStatus` (claim-status enum file), `ClaimStatusCounts`, `ClaimCaseloadQuery`/`ClaimCaseloadFilters` (derived from `ClaimListQueryDto` with `Required<Omit<…>>`, not a duplicate DTO), `CaseloadSummaryCard`, `LoadState<T>`, and `toApiError` next to `isApiError`.
+- Components under `components/claims/`: `claim-caseload-page` (routed at `/claims`; `/` redirects to it; the scaffold's home page was removed), `claim-caseload-summary`, `claim-caseload-filters` (typed reactive form, 300 ms debounce, date-range validator), `claim-caseload-table`, `claim-caseload-pagination`, `claim-status-badge`. All standalone, `OnPush`, signal inputs and outputs.
+- The query (filters and paging) lives in the URL. The page reads `queryParamMap`, validates every value, and loads with `combineLatest` + `switchMap` into `LoadState` signals via `toSignal`; counts reload only when the claim-number or date filters change.
+- Shared `.button` and `.visually-hidden` styles added to `styles.scss`; the shell navigation now has one "Caseload" entry.
+
+**AI decisions (not specified by the user):** default page size 25 with 10/25/50 options; the six overview cards and their grouping (only single-status cards filter, since the API takes one status); counts ignore the status filter; the URL as the single source of the query; a separate "page past the end" state; the View link points to `/claims/{claimId}` although that route does not exist yet (it shows "Page not found" until claim details is built).
+
+**Defect found during verification and fixed:** the first screenshots showed the table wider than its panel at 1440 px (View buttons cut off) and the whole page wider than a narrow viewport, because the shell's `<main>` (a flex item) grew to the table's minimum width. Fixed with `min-width: 0` on `<main>` and the panel, a wider `max-width`, tighter cell padding and narrower summary cards; re-checked with new screenshots.
+
+**Validation (executed):**
+
+| Check | Result |
+|---|---|
+| `dotnet build ProtectYou.sln` (to a separate artifacts folder; the user's API was running) | 0 errors, the 3 existing warnings |
+| `dotnet test ProtectYou.sln` | 480 passed, 0 failed (Application 246, Infrastructure 197, API 37); throwaway LocalDB databases only |
+| `npx ng test --watch=false --browsers=ChromeHeadless` | 50 of 50 passed (run before and after the layout fix) |
+| `npx tsc --noEmit -p tsconfig.json` and `-p tsconfig.spec.json` | No errors |
+| `npx ng build` (production) | Succeeded, no warnings; initial 300.24 kB raw (85.09 kB transfer), caseload chunk 71.19 kB lazy |
+| Against a real API | AI started its own API from the new build on `https://localhost:7197` (the user's instance on 7097 runs the old code) against the `localhost` `ProtectYou` database, and `ng serve` on port 4300 with a temporary proxy to it. Read-only `GET`s only: the list returned the four new fields with real names and GBP, AUD, SGD, EUR, USD and INR currencies; headless Chrome screenshots at 1440 px (default and `claimStatus=2&claimNumber=CLM-2026`) and 520 px rendered the cards, filters, badges, currencies and pagination. Both processes were stopped afterwards; the user's API on 7097 was left running. |
+
+Frontend tests added: `ClaimService.getStatusCounts` (eight requests, filters kept, failure); page workflow tests with `HttpTestingController` and the real router (loading skeleton then rows with names, badge, currency and link; counts requests; empty and filtered-empty states; API error with `traceId` and retry; debounced claim-number search resetting to page 1 and writing the URL; status filter from a card and Clear filters; Next page and page size without reloading counts; malformed URL values); filters (labels, debounce and trimming, invalid date range, Clear filters, no echo when updated from input); pagination; summary; status badge; updated route and not-found tests.
+
+**Outcome:** pending user review (uncommitted). Claim details and the workflow screens are not started, as instructed.
+
+---
+
+### 2026-12-13 — Caseload review fixes and refinements
+
+**Prompt (summary):** fix empty Claimant, Policy and Adjuster columns and wrong currency formatting (use the backend `currencyCode` with `Intl.NumberFormat`, never hardcode or infer, report unreliable data); remove "across all markets"; compact summary cards; stage cards filter, show a selected state and clear on second click, with counts consistent with search and date filters; verify pagination; right-align money and improve alignment; verify the stage-to-status mapping and that counts cover the whole filtered dataset. No market functionality, no new dependencies, no unrelated backend changes, no commit.
+
+**Root cause of the empty columns (verified, not assumed):** `GET https://localhost:7097/api/v1/claims` (the user's running API) returned items **without** `adjusterName`, `claimantName`, `policyNumber` and `currencyCode`: that process was started before the list change and runs the old build. The DTO, mapping, SQL and Angular bindings were correct; the same request against an API built from the current code (started by the AI on port 7197) returned all four fields. The wrong currency had the same cause: with `currencyCode` undefined, Angular's `CurrencyPipe` silently falls back to USD. **No backend change was needed; the user needs to restart the API.**
+
+**Changes (AI-generated):**
+- New `pipes/money.pipe.ts`: `Intl.NumberFormat` with the returned code (`style: 'currency'`, two decimals, locale from `LOCALE_ID`, formatters cached per code). `isCurrencyCode` accepts only well-formed ISO 4217 codes that `Intl` accepts; anything else is formatted as a plain number. `CurrencyPipe` is no longer used.
+- Table: uses `money`; missing names show "Not available", a missing currency shows "Currency unknown", and a `role="status"` warning above the table counts rows with missing data and asks to check the API version. Column widths via `colgroup` and `table-layout: fixed` (name columns flexible), amount headers and cells right-aligned with tabular digits.
+- Page description: "All motor and property claims, newest first…" (no market wording).
+- Summary cards: smaller padding and type; selected card has a stronger background, primary label colour and a "Filtering · select to clear" line; note explains that counts cover every matching claim. Stage definitions exported as `CASELOAD_STAGES` for a mapping test.
+
+**Verified, already correct, no code change:** a second click on the selected card clears the filter (`onStatusSelected` toggles); counts are per-status `totalCount` values for the current claim-number and date filters, so they cover the whole filtered dataset (no backend change needed); filter, stage and page-size changes reset to page 1; pagination uses the server's `totalCount`/`totalPages` and disables First/Previous and Next/Last at the ends.
+
+**Mapping deviation flagged to the user:** the requested mapping lists Approved and PartiallyApproved for Awaiting settlement and does not mention **PartiallySettled**. The AI kept PartiallySettled in Awaiting settlement (a partly paid claim still has money outstanding, and leaving it out would make the stage counts not add up to the total); a test asserts every status belongs to exactly one stage.
+
+**Validation (executed):**
+
+| Check | Result |
+|---|---|
+| `npx ng test --watch=false --browsers=ChromeHeadless` | 57 of 57 passed (new: money pipe ×4, stage mapping, selected-card label, missing currency/names row and warning, card toggle-off, stage selection resets to page 1) |
+| `npx tsc --noEmit` (app and spec configs) | No errors |
+| `npx ng build` (production) | Succeeded, no warnings; initial 292.56 kB raw (82.72 kB transfer), caseload chunk 74.46 kB |
+| Headless Chrome against the current API (7197, AI-started) | 1440 px: names, policy numbers and GBP/AUD/SGD/EUR/USD/INR amounts correct, all columns including View visible; selected Under review card with "Filtering · select to clear"; 1100 px page 2 of 10-per-page: table scrolls in its region, Next/Last disabled, "Showing 11–12 of 12" |
+| Headless Chrome against the user's stale API (7097) | Warning "10 of 10 rows have no currency or names", "Not available" and "Currency unknown" in the cells, amounts without any currency symbol |
+
+The first screenshot after the change showed the View column clipped at 1440 px (fixed column widths summed to more than the panel); fixed by letting the claimant and adjuster columns take the remaining width and re-checked. The AI's dev servers (4300, 4301) and API (7197) were stopped; the user's API on 7097 was left running. No backend files changed in this step, so the backend suite was not re-run (last result: 480 passed).
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — Investigation: names and currency still missing in the caseload
+
+**Prompt (summary):** all claimant names, adjuster names, policy numbers and currency codes are still missing. Inspect the actual `GET /api/v1/claims` response first; if the fields are missing, trace through the response DTO, mapping, SQL joins, Dapper mapping and data; if present, fix the Angular bindings. Identify the authoritative currency source; report any needed schema change before making it. Make the warning neutral (no assumption that the API is outdated), use a dash instead of repeated "Not available", keep the layout.
+
+**Investigation (all executed against real systems, read-only):**
+
+| Step | Finding |
+|---|---|
+| Live response on `https://localhost:7097` | Items have 11 keys; `adjusterName`, `claimantName`, `policyNumber`, `currencyCode` are **absent**. |
+| Process on 7097 | PID 27824, `src\ProtectYou.API\bin\Debug\net8.0\ProtectYou.API.exe`, started 02:26. Its `ProtectYou.Infrastructure.dll` and `ProtectYou.Application.dll` in `bin\Debug` were built at 02:17–02:18; `ClaimQueries.cs` was changed at 13:49. |
+| Current source, built and run on 7197 | Same request returns all four fields with real values (`Priya Raman`, `Oliver Bennett`, `UK-MOT-2026-0001`, `GBP`; `AUD` for CLM-2026-0002). DTO (`ClaimListItem`), Dapper row (`DbClaimListItem`, aliases `AdjusterName`, `ClaimantName`, `PolicyNumber`, `CurrencyCode`), AutoMapper (by name) and the SQL joins are correct. |
+| Database `localhost`/`ProtectYou` | All 12 claims join to a policy, adjuster and claimant with non-empty values; currencies GBP, AUD, EUR, USD, SGD, INR. `FK_Claim_Policy`, `FK_Claim_Adjuster_User`, `FK_Claim_ClaimedBy_User` exist. |
+| Angular | `ClaimListItemDto` property names match the JSON exactly; the table binds them directly. With the current API the page renders all four (screenshot). |
+
+**Root cause:** the API on 7097 is a process built before the list change and never rebuilt or restarted. The AI's own builds used `--artifacts-path` (because Visual Studio was locking `bin\Debug`), so they never refreshed the files that process loads, and the earlier advice "restart the API" did not say that it must also be rebuilt. No code defect; **no backend or schema change made.**
+
+**Currency source:** `Policy.CurrencyCode` (`CHAR(3) NOT NULL`) via `Claim.PolicyId` (`NOT NULL` FK); claims have no currency column. It is reliable for the current data. Gap reported, **not implemented**: there is no `CHECK` constraint on its format (`sys.check_constraints` on `dbo.Policy` lists only coverage, end date and status). Proposed, pending the user's decision: a new numbered script adding `CK_Policy_CurrencyCode CHECK (CurrencyCode LIKE '[A-Z][A-Z][A-Z]' COLLATE Latin1_General_BIN)`, mirrored in the setup script, with a schema test.
+
+**UI changes (AI):** the notice now reads "Some claim details are unavailable. N of M claims on this page have no claimant, adjuster, policy number or currency in the data received…" (no claim about API versions). Missing values show a muted dash with "Not available" / "Currency not available" for screen readers, instead of italic text in every cell. The page test was updated to assert the dashes and that the notice does not mention a version.
+
+**Validation (executed):** `npx ng test --watch=false --browsers=ChromeHeadless`: 57 of 57 passed. `npx tsc --noEmit -p tsconfig.spec.json`: no errors. `npx ng build`: succeeded, no warnings. `dotnet build` of the API to the artifacts folder: 0 errors. Headless Chrome at 1440 px: against 7197 (current source) names, policy numbers and GBP/AUD amounts render; against the user's 7097 the dashes and neutral notice render. The AI's processes on 4300, 4301 and 7197 were stopped; the user's 7097 process was not touched.
+
+**Outcome:** pending user review (uncommitted). The user needs to rebuild and restart the API.
+
+---
+
+### 2026-12-13 — Caseload table focused on identification and prioritisation
+
+**Prompt (summary):** keep claim number, claimant, policy, incident date, adjuster, status and claimed amount; keep estimated liability if the currency is reliable; remove the Approved column; detailed financials (estimated liability, repairer estimate, approved amount, total paid, remaining balance) belong on Claim Details; do not remove fields the details page needs; keep currency formatting; no redesign, no commit.
+
+**Changes (AI):** removed the Approved header, cell and its `col` from the caseload table (template only); table minimum width 76rem → 70rem so the remaining columns keep their proportions. Estimated liability kept: the currency comes from `Policy.CurrencyCode` (`CHAR(3) NOT NULL` via a `NOT NULL` foreign key; verified in the previous step), and the `money` pipe still refuses to guess when a code is missing.
+
+**Not changed, by design:** no backend change. The list API keeps `approvedAmount` (removing it would break the API contract for no gain). The claim-details endpoint and `ClaimDetailsDto` already carry estimated liability, repairer estimate, approved amount, settled (paid) amount and remaining amount, so nothing needs to move server-side. The Claim Details page itself is not built in this step (earlier instruction: no details yet), so "moving" these figures means they will be shown there when it is built.
+
+**Validation (executed):** `npx ng test --watch=false --browsers=ChromeHeadless` 57 of 57 passed (the success test now asserts the exact column headers, that the estimated liability is shown in GBP and that the approved amount is not); `npx tsc --noEmit -p tsconfig.spec.json` no errors; `npx ng build` succeeded with no warnings. Headless Chrome at 1440 px against an AI-started API built from the current source (7197): nine columns, amounts in GBP/AUD/SGD/EUR/USD, View visible; the AI's processes were stopped afterwards.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — One status-counts request instead of eight
+
+**Prompt (summary):** the user saw nine `claims` requests in the browser's Network tab for one page load and asked why, and how to fix it.
+
+**Explanation (AI):** by design of the first caseload version. The overview cards needed a count per status and the API had no aggregate endpoint, so the frontend asked the list endpoint for one row per status (eight requests, each running two SQL queries) next to the list request. The AI proposed one aggregate endpoint; the user approved it.
+
+**Changes (AI):**
+- **Backend:** `GET /api/v1/claims/status-counts` with the list's filters except status and paging (`ClaimStatusCountQuery`). `ClaimListQueryValidator` gained a second `Validate` overload; both share one private filter-rules method, so the rules are not duplicated. `IClaimRepository.CountByStatusAsync` runs `ClaimQueries.CountClaimsByStatus` (`GROUP BY Status`) on the existing shared `WHERE` fragment; `CreateSearchParameters` was split so the filter parameters are built in one place. `ClaimService.GetStatusCountsAsync` zero-fills every defined status and returns the total. The claim-number trimming moved into a small shared helper. No schema change, no change to existing endpoints.
+- **Frontend:** `ClaimService.getStatusCounts` makes one GET to `claims/status-counts` (new `ClaimStatusCountsDto` and `ClaimStatusCountQueryDto` in `models/claim/`) and maps it to the existing `ClaimStatusCounts` record, so no component changed. A status missing from the response counts as 0; an unknown status is ignored.
+- **Test doubles:** `FakeClaimRepository` and the decorator in `ClaimWorkflowIntegrationTests` implement the new method.
+
+**Validation (executed):**
+- `dotnet build ProtectYou.sln --artifacts-path …`: 0 errors, the 3 existing warnings.
+- `dotnet test`: Application 255, Infrastructure 201, API 42 passed, 0 failed (498 in total; 18 new: validator 3, service 6, parameter typing 1, SQL Server 3, API 5).
+- Frontend: `ng test` 58 of 58 passed; `tsc --noEmit` (app and spec) clean; `ng build` succeeded.
+- Against an AI-started API built from this code (7197) and the `localhost` demo data, read-only: `status-counts` returned 12 in total (2, 3, 1, 2, 1, 1, 1, 1), equal to the list's `totalCount`; `claimNumber=0001` returned 1; an inverted date range returned 400. Chrome's network log for one load of `/claims` showed exactly two API requests (the list and `status-counts`), and the screenshot showed the same counts on the cards. The AI's processes were stopped afterwards.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
 ## 6. AI Suggestions Rejected or Modified
 
 ### Microsoft.Data.SqlClient version (modified by the AI before acceptance)

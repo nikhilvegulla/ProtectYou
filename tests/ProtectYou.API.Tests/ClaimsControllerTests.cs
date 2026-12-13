@@ -67,6 +67,10 @@ public sealed class ClaimsControllerTests : IAsyncLifetime
         Assert.Equal(_parties.ClaimantId, item.GetProperty("claimedBy").GetGuid());
         Assert.Equal(claim.EstimatedLiability, item.GetProperty("estimatedLiability").GetDecimal());
         Assert.Equal(JsonValueKind.Null, item.GetProperty("approvedAmount").ValueKind);
+        Assert.Equal($"{UserType.Adjuster} {_parties.AdjusterId:N}", item.GetProperty("adjusterName").GetString());
+        Assert.Equal($"{UserType.Claimant} {_parties.ClaimantId:N}", item.GetProperty("claimantName").GetString());
+        Assert.Equal($"POL-{_parties.PolicyId:N}", item.GetProperty("policyNumber").GetString());
+        Assert.Equal("GBP", item.GetProperty("currencyCode").GetString());
     }
 
     [Fact]
@@ -189,6 +193,56 @@ public sealed class ClaimsControllerTests : IAsyncLifetime
     public async Task Get_UnparseableParameter_Returns400ValidationProblem(string queryString, string expectedField)
     {
         HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}?{queryString}");
+
+        await AssertValidationProblemAsync(response, expectedField);
+    }
+
+    [Fact]
+    public async Task StatusCounts_Returns200WithEveryStatus_AndTheTotal()
+    {
+        await InsertClaimAsync(c => c.Status = ClaimStatus.UnderReview);
+        await InsertClaimAsync(c => c.Status = ClaimStatus.UnderReview);
+        await InsertClaimAsync(c => c.Status = ClaimStatus.Settled);
+
+        HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}/status-counts?adjusterId={_parties.AdjusterId}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument body = await ReadJsonAsync(response);
+        Assert.Equal(3, body.RootElement.GetProperty("totalCount").GetInt32());
+
+        Dictionary<int, int> counts = body.RootElement.GetProperty("counts").EnumerateArray()
+            .ToDictionary(entry => entry.GetProperty("status").GetInt32(), entry => entry.GetProperty("count").GetInt32());
+        Assert.Equal(Enum.GetValues<ClaimStatus>().Select(status => (int)status), counts.Keys);
+        Assert.Equal(2, counts[(int)ClaimStatus.UnderReview]);
+        Assert.Equal(1, counts[(int)ClaimStatus.Settled]);
+        Assert.Equal(0, counts[(int)ClaimStatus.Submitted]);
+    }
+
+    [Fact]
+    public async Task StatusCounts_IgnoresAClaimStatusParameter_AndMatchesTheListTotal()
+    {
+        await InsertClaimAsync(c => c.Status = ClaimStatus.Rejected);
+        await InsertClaimAsync(c => c.Status = ClaimStatus.Submitted);
+
+        HttpResponseMessage counts = await _client.GetAsync(
+            $"{ClaimsUrl}/status-counts?adjusterId={_parties.AdjusterId}&claimStatus=Rejected");
+        HttpResponseMessage list = await _client.GetAsync($"{ClaimsUrl}?adjusterId={_parties.AdjusterId}");
+
+        using JsonDocument countsBody = await ReadJsonAsync(counts);
+        using JsonDocument listBody = await ReadJsonAsync(list);
+        Assert.Equal(2, countsBody.RootElement.GetProperty("totalCount").GetInt32());
+        Assert.Equal(
+            listBody.RootElement.GetProperty("totalCount").GetInt32(),
+            countsBody.RootElement.GetProperty("totalCount").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("incidentDateFrom=2026-02-01&incidentDateTo=2026-01-01", "IncidentDateTo")]
+    [InlineData("adjusterId=00000000-0000-0000-0000-000000000000", "AdjusterId")]
+    [InlineData("incidentDateFrom=not-a-date", "IncidentDateFrom")]
+    public async Task StatusCounts_InvalidParameter_Returns400ValidationProblem(string queryString, string expectedField)
+    {
+        HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}/status-counts?{queryString}");
 
         await AssertValidationProblemAsync(response, expectedField);
     }

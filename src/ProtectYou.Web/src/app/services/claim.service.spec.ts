@@ -34,6 +34,70 @@ describe('ClaimService', () => {
     request.flush({ items: [], pageNumber: 2, pageSize: 20, totalCount: 0, totalPages: 0 });
   });
 
+  it('counts claims per status with one request, sending only the filters that have a value', () => {
+    let counts: unknown;
+
+    service
+      .getStatusCounts({ claimNumber: 'CLM', incidentDateFrom: '2026-01-01', incidentDateTo: null })
+      .subscribe((value) => (counts = value));
+
+    const request = http.expectOne((r) => r.url === '/api/v1/claims/status-counts');
+    expect(request.request.method).toBe('GET');
+    expect(request.request.params.keys().sort()).toEqual(['claimNumber', 'incidentDateFrom']);
+    expect(request.request.params.get('claimNumber')).toBe('CLM');
+    request.flush({
+      totalCount: 360,
+      counts: [1, 2, 3, 4, 5, 6, 7, 8].map((status) => ({ status, count: status * 10 }))
+    });
+
+    expect(counts).toEqual({
+      [ClaimStatus.Submitted]: 10,
+      [ClaimStatus.UnderReview]: 20,
+      [ClaimStatus.PendingInformation]: 30,
+      [ClaimStatus.Approved]: 40,
+      [ClaimStatus.PartiallyApproved]: 50,
+      [ClaimStatus.Rejected]: 60,
+      [ClaimStatus.PartiallySettled]: 70,
+      [ClaimStatus.Settled]: 80
+    });
+  });
+
+  it('treats a missing status as 0 and ignores a status it does not know', () => {
+    let counts: unknown;
+
+    service.getStatusCounts({}).subscribe((value) => (counts = value));
+
+    http.expectOne('/api/v1/claims/status-counts').flush({
+      totalCount: 5,
+      counts: [
+        { status: ClaimStatus.UnderReview, count: 3 },
+        { status: 99, count: 2 }
+      ]
+    });
+
+    expect(counts).toEqual({
+      [ClaimStatus.Submitted]: 0,
+      [ClaimStatus.UnderReview]: 3,
+      [ClaimStatus.PendingInformation]: 0,
+      [ClaimStatus.Approved]: 0,
+      [ClaimStatus.PartiallyApproved]: 0,
+      [ClaimStatus.Rejected]: 0,
+      [ClaimStatus.PartiallySettled]: 0,
+      [ClaimStatus.Settled]: 0
+    });
+  });
+
+  it('fails the counts when the request fails', () => {
+    let failed = false;
+
+    service.getStatusCounts({}).subscribe({ error: () => (failed = true) });
+
+    http
+      .expectOne('/api/v1/claims/status-counts')
+      .flush({ title: 'Unavailable' }, { status: 503, statusText: 'Service Unavailable' });
+    expect(failed).toBeTrue();
+  });
+
   it('gets claim details by encoded ID', () => {
     service.getClaimById('a/b').subscribe();
 

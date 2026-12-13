@@ -11,4 +11,13 @@ public interface IClaimService
     Task<ServiceResult<PagedResult<ClaimListItem>>> GetClaimsAsync(
         ClaimListQuery query,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Counts the claims matching the query in each status, so a caseload overview needs one request
+    /// instead of one per status.
+    /// </summary>
+    /// <returns>A count for every defined status (0 when none match), or validation errors.</returns>
+    Task<ServiceResult<ClaimStatusCounts>> GetStatusCountsAsync(
+        ClaimStatusCountQuery query,
+        CancellationToken cancellationToken = default);
 }

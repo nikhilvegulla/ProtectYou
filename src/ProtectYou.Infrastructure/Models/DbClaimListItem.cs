@@ -24,4 +24,12 @@ internal sealed class DbClaimListItem
     public decimal EstimatedLiability { get; set; }
 
     public decimal? ApprovedAmount { get; set; }
+
+    public string AdjusterName { get; set; } = string.Empty;
+
+    public string ClaimantName { get; set; } = string.Empty;
+
+    public string PolicyNumber { get; set; } = string.Empty;
+
+    public string CurrencyCode { get; set; } = string.Empty;
 }

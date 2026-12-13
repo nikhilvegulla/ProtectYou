@@ -2,16 +2,18 @@ import { Routes } from '@angular/router';
 
 /** Routed pages are lazy-loaded; the page title is set from each route's `title`. */
 export const routes: Routes = [
+  { path: '', pathMatch: 'full', redirectTo: 'claims' },
   {
-    path: '',
-    pathMatch: 'full',
-    title: 'Claims Workbench | ProtectYou',
+    path: 'claims',
+    title: 'Caseload | ProtectYou Claims Workbench',
     loadComponent: () =>
-      import('./components/home/home-page/home-page.component').then((m) => m.HomePageComponent)
+      import('./components/claims/claim-caseload-page/claim-caseload-page.component').then(
+        (m) => m.ClaimCaseloadPageComponent
+      )
   },
   {
     path: '**',
-    title: 'Page not found | ProtectYou',
+    title: 'Page not found | ProtectYou Claims Workbench',
     loadComponent: () =>
       import('./components/not-found/not-found-page/not-found-page.component').then((m) => m.NotFoundPageComponent)
   }

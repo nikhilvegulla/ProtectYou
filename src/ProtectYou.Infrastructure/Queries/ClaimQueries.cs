@@ -41,7 +41,8 @@ internal static class ClaimQueries
         """;
 
     /// <summary>
-    /// Optional filters shared by <see cref="CountClaims"/> and <see cref="SearchClaims"/>; a NULL
+    /// Optional filters shared by <see cref="CountClaims"/>, <see cref="CountClaimsByStatus"/> and
+    /// <see cref="SearchClaims"/>; a NULL
     /// parameter disables its filter. @ClaimNumberPattern must already be LIKE-escaped with '\'.
     /// </summary>
     private const string SearchFilter = """
@@ -61,13 +62,34 @@ internal static class ClaimQueries
         OPTION (RECOMPILE);
         """;
 
-    public const string SearchClaims = $"""
-        SELECT ClaimId, ClaimNumber, Status, ClaimedAmount, PolicyId, IncidentDate, CreatedOn,
-               AdjusterId, ClaimedBy, EstimatedLiability, ApprovedAmount
+    // Called with @Status = NULL: the counts are broken down by status, so filtering on it would hide the others.
+    public const string CountClaimsByStatus = $"""
+        SELECT Status, COUNT(*) AS ClaimCount
         FROM dbo.Claim
         {SearchFilter}
-        ORDER BY CreatedOn DESC, ClaimNumber DESC
-        OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY
+        GROUP BY Status
+        OPTION (RECOMPILE);
+        """;
+
+    // The page is selected from dbo.Claim alone (same filter and order as before); only those rows are then
+    // joined to the adjuster, claimant and policy for display. The foreign keys are NOT NULL, so the joins are inner.
+    public const string SearchClaims = $"""
+        SELECT page.ClaimId, page.ClaimNumber, page.Status, page.ClaimedAmount, page.PolicyId, page.IncidentDate,
+               page.CreatedOn, page.AdjusterId, page.ClaimedBy, page.EstimatedLiability, page.ApprovedAmount,
+               adjuster.Name AS AdjusterName, claimant.Name AS ClaimantName,
+               policy.PolicyNumber, policy.CurrencyCode
+        FROM (
+            SELECT ClaimId, ClaimNumber, Status, ClaimedAmount, PolicyId, IncidentDate, CreatedOn,
+                   AdjusterId, ClaimedBy, EstimatedLiability, ApprovedAmount
+            FROM dbo.Claim
+            {SearchFilter}
+            ORDER BY CreatedOn DESC, ClaimNumber DESC
+            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY
+        ) AS page
+        INNER JOIN dbo.[User] AS adjuster ON adjuster.UserId = page.AdjusterId
+        INNER JOIN dbo.[User] AS claimant ON claimant.UserId = page.ClaimedBy
+        INNER JOIN dbo.Policy AS policy ON policy.PolicyId = page.PolicyId
+        ORDER BY page.CreatedOn DESC, page.ClaimNumber DESC
         OPTION (RECOMPILE);
         """;
 

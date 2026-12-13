@@ -1,22 +1,27 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 
 import { routes } from './app.routes';
-import { HomePageComponent } from './components/home/home-page/home-page.component';
+import { ClaimCaseloadPageComponent } from './components/claims/claim-caseload-page/claim-caseload-page.component';
 import { NotFoundPageComponent } from './components/not-found/not-found-page/not-found-page.component';
 
 describe('app routes', () => {
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideRouter(routes)] });
+    TestBed.configureTestingModule({
+      providers: [provideRouter(routes), provideHttpClient(), provideHttpClientTesting()]
+    });
   });
 
-  it('loads the home page for the root URL', async () => {
+  it('redirects the root URL to the caseload', async () => {
     const harness = await RouterTestingHarness.create();
 
-    const page = await harness.navigateByUrl('/', HomePageComponent);
+    const page = await harness.navigateByUrl('/', ClaimCaseloadPageComponent);
 
-    expect(page).toBeInstanceOf(HomePageComponent);
+    expect(page).toBeInstanceOf(ClaimCaseloadPageComponent);
+    expect(TestBed.inject(Router).url).toBe('/claims');
   });
 
   it('loads the not-found page for an unknown URL', async () => {

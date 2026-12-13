@@ -1,0 +1,55 @@
+<section class="summary" aria-labelledby="caseload-summary-heading" [attr.aria-busy]="loading()">
+  <div class="summary-header">
+    <h2 id="caseload-summary-heading">Caseload overview</h2>
+    <p class="summary-note">
+      Counts cover every claim matching the search and incident dates. Select a stage to filter the list; select it
+      again to clear.
+    </p>
+  </div>
+
+  @if (failed()) {
+    <div class="summary-error" role="alert">
+      <span>The caseload counts could not be loaded.</span>
+      <button type="button" class="button button--secondary button--small" (click)="retry.emit()">Retry counts</button>
+    </div>
+  }
+
+  <ul class="cards">
+    @for (card of cards(); track card.id) {
+      <li>
+        @if (card.filterStatus; as status) {
+          <button
+            type="button"
+            class="card card--interactive"
+            [class.card--selected]="selectedStatus() === status"
+            [attr.aria-pressed]="selectedStatus() === status"
+            (click)="statusSelected.emit(status)"
+          >
+            <ng-container *ngTemplateOutlet="cardContent; context: { $implicit: card }" />
+            @if (selectedStatus() === status) {
+              <span class="card-selected">Filtering &middot; select to clear</span>
+            }
+          </button>
+        } @else {
+          <div class="card">
+            <ng-container *ngTemplateOutlet="cardContent; context: { $implicit: card }" />
+          </div>
+        }
+      </li>
+    }
+  </ul>
+</section>
+
+<ng-template #cardContent let-card>
+  <span class="card-label">{{ card.label }}</span>
+  @if (card.count !== null) {
+    <span class="card-value">{{ card.count }}</span>
+  } @else if (loading()) {
+    <span class="card-value card-value--loading" aria-hidden="true"></span>
+    <span class="visually-hidden">Loading</span>
+  } @else {
+    <span class="card-value card-value--unavailable" aria-hidden="true">&ndash;</span>
+    <span class="visually-hidden">Not available</span>
+  }
+  <span class="card-description">{{ card.description }}</span>
+</ng-template>

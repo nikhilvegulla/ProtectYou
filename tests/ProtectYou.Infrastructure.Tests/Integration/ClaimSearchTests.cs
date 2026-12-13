@@ -55,6 +55,12 @@ public sealed class ClaimSearchTests : IAsyncLifetime
         Assert.Equal(parties.ClaimantId, item.ClaimedBy);
         Assert.Equal(claim.EstimatedLiability, item.EstimatedLiability);
         Assert.Equal(1_500m, item.ApprovedAmount);
+
+        // Display columns joined from User and Policy (values set by the fixture's insert helpers).
+        Assert.Equal($"{UserType.Adjuster} {parties.AdjusterId:N}", item.AdjusterName);
+        Assert.Equal($"{UserType.Claimant} {parties.ClaimantId:N}", item.ClaimantName);
+        Assert.Equal($"POL-{parties.PolicyId:N}", item.PolicyNumber);
+        Assert.Equal("GBP", item.CurrencyCode);
     }
 
     [Fact]
@@ -273,6 +279,59 @@ public sealed class ClaimSearchTests : IAsyncLifetime
         PageNumber = pageNumber,
         PageSize = pageSize
     };
+
+    [Fact]
+    public async Task CountByStatus_GroupsTheFilteredClaims_AndIgnoresTheStatusFilter()
+    {
+        ClaimParties parties = await ClaimParties.CreateAsync(_database);
+        ClaimParties otherParties = await ClaimParties.CreateAsync(_database);
+        await InsertClaimAsync(parties, BaseCreatedOn, c => c.Status = ClaimStatus.UnderReview);
+        await InsertClaimAsync(parties, BaseCreatedOn.AddMinutes(1), c => c.Status = ClaimStatus.UnderReview);
+        await InsertClaimAsync(parties, BaseCreatedOn.AddMinutes(2), c => c.Status = ClaimStatus.Rejected);
+        await InsertClaimAsync(otherParties, BaseCreatedOn, c => c.Status = ClaimStatus.Submitted);
+
+        IReadOnlyDictionary<ClaimStatus, int> counts = await _repository.CountByStatusAsync(
+            Criteria(parties, status: ClaimStatus.Rejected));
+
+        Assert.Equal(2, counts.Count);
+        Assert.Equal(2, counts[ClaimStatus.UnderReview]);
+        Assert.Equal(1, counts[ClaimStatus.Rejected]);
+    }
+
+    [Fact]
+    public async Task CountByStatus_AppliesTheClaimNumberAndDateFilters_LikeTheList()
+    {
+        ClaimParties parties = await ClaimParties.CreateAsync(_database);
+        string prefix = UniquePrefix();
+        await InsertClaimAsync(parties, BaseCreatedOn, c =>
+        {
+            c.ClaimNumber = $"{prefix}-A";
+            c.IncidentDate = new DateOnly(2026, 4, 1);
+        });
+        await InsertClaimAsync(parties, BaseCreatedOn.AddMinutes(1), c =>
+        {
+            c.ClaimNumber = $"{prefix}-B";
+            c.IncidentDate = new DateOnly(2026, 5, 1);
+            c.Status = ClaimStatus.PendingInformation;
+        });
+        await InsertClaimAsync(parties, BaseCreatedOn.AddMinutes(2), c => c.IncidentDate = new DateOnly(2026, 4, 15));
+
+        ClaimListCriteria criteria = Criteria(claimNumber: prefix, from: new DateOnly(2026, 4, 1), to: new DateOnly(2026, 4, 30));
+        IReadOnlyDictionary<ClaimStatus, int> counts = await _repository.CountByStatusAsync(criteria);
+        PagedResult<ClaimListItem> page = await _repository.SearchAsync(criteria);
+
+        Assert.Equal(1, Assert.Single(counts).Value);
+        Assert.Equal(ClaimStatus.Submitted, counts.Keys.Single());
+        Assert.Equal(page.TotalCount, counts.Values.Sum());
+    }
+
+    [Fact]
+    public async Task CountByStatus_NoMatchingClaims_ReturnsNoEntries()
+    {
+        ClaimParties parties = await ClaimParties.CreateAsync(_database);
+
+        Assert.Empty(await _repository.CountByStatusAsync(Criteria(parties)));
+    }
 
     private static string UniquePrefix() => $"T{Guid.NewGuid():N}"[..12];
 

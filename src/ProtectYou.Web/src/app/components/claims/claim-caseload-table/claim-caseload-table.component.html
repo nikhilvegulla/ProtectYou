@@ -1,0 +1,83 @@
+@if (incompleteRowCount() > 0) {
+  <div class="data-warning" role="status">
+    <strong>Some claim details are unavailable.</strong>
+    {{ incompleteRowCount() }} of {{ claims().length }} claims on this page have no claimant, adjuster, policy number
+    or currency in the data received. Missing values are shown as a dash, and amounts without a currency are shown
+    as plain numbers.
+  </div>
+}
+
+<div class="table-scroll" role="region" aria-labelledby="caseload-table-caption" tabindex="0">
+  <table class="claims-table">
+    <caption id="caseload-table-caption" class="visually-hidden">{{ caption() }}</caption>
+    <colgroup>
+      <col class="col-claim" />
+      <col class="col-person" />
+      <col class="col-policy" />
+      <col class="col-date" />
+      <col class="col-person" />
+      <col class="col-status" />
+      <col class="col-amount" />
+      <col class="col-amount" />
+      <col class="col-action" />
+    </colgroup>
+    <thead>
+      <tr>
+        <th scope="col">Claim</th>
+        <th scope="col">Claimant</th>
+        <th scope="col">Policy</th>
+        <th scope="col">Incident date</th>
+        <th scope="col">Adjuster</th>
+        <th scope="col">Status</th>
+        <th scope="col" class="numeric">Claimed</th>
+        <th scope="col" class="numeric">Est. liability</th>
+        <th scope="col" class="actions"><span class="visually-hidden">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (claim of claims(); track claim.claimId) {
+        <tr>
+          <th scope="row" class="claim-cell">
+            <span class="primary">{{ claim.claimNumber }}</span>
+            <span class="secondary">Opened {{ claim.createdOn | date: 'd MMM y' }}</span>
+          </th>
+          <td>
+            @if (claim.claimantName) {
+              {{ claim.claimantName }}
+            } @else {
+              <span class="missing" aria-hidden="true">&ndash;</span><span class="visually-hidden">Not available</span>
+            }
+          </td>
+          <td>
+            @if (claim.policyNumber) {
+              <span class="primary">{{ claim.policyNumber }}</span>
+            } @else {
+              <span class="primary"><span class="missing" aria-hidden="true">&ndash;</span><span class="visually-hidden">Not available</span></span>
+            }
+            @if (hasCurrency(claim)) {
+              <span class="secondary">{{ claim.currencyCode }}</span>
+            } @else {
+              <span class="secondary"><span aria-hidden="true">&ndash;</span><span class="visually-hidden">Currency not available</span></span>
+            }
+          </td>
+          <td class="nowrap">{{ claim.incidentDate | date: 'd MMM y' }}</td>
+          <td>
+            @if (claim.adjusterName) {
+              {{ claim.adjusterName }}
+            } @else {
+              <span class="missing" aria-hidden="true">&ndash;</span><span class="visually-hidden">Not available</span>
+            }
+          </td>
+          <td><app-claim-status-badge [status]="claim.status" /></td>
+          <td class="numeric">{{ claim.claimedAmount | money: claim.currencyCode }}</td>
+          <td class="numeric">{{ claim.estimatedLiability | money: claim.currencyCode }}</td>
+          <td class="actions">
+            <a class="button button--secondary button--small" [routerLink]="['/claims', claim.claimId]">
+              View<span class="visually-hidden"> claim {{ claim.claimNumber }}</span>
+            </a>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>

@@ -1,6 +1,7 @@
 using ProtectYou.Application.DTOs;
 using ProtectYou.Application.Interfaces.Repositories;
 using ProtectYou.Application.Validators;
+using ProtectYou.Core.Enums;
 
 namespace ProtectYou.Application.Services;
 
@@ -34,19 +35,61 @@ public sealed class ClaimService : IClaimService
         return ServiceResult<PagedResult<ClaimListItem>>.Success(page);
     }
 
-    private static ClaimListCriteria ToCriteria(ClaimListQuery query)
+    public async Task<ServiceResult<ClaimStatusCounts>> GetStatusCountsAsync(
+        ClaimStatusCountQuery query,
+        CancellationToken cancellationToken = default)
     {
-        string? claimNumberSearch = query.ClaimNumber?.Trim();
+        ArgumentNullException.ThrowIfNull(query);
 
-        return new ClaimListCriteria
+        IReadOnlyDictionary<string, string[]> errors = _claimListQueryValidator.Validate(query);
+
+        if (errors.Count > 0)
+        {
+            return ServiceResult<ClaimStatusCounts>.Invalid(errors);
+        }
+
+        var criteria = new ClaimListCriteria
         {
             AdjusterId = query.AdjusterId,
-            Status = query.ClaimStatus,
             IncidentDateFrom = query.IncidentDateFrom,
             IncidentDateTo = query.IncidentDateTo,
-            ClaimNumberSearch = string.IsNullOrEmpty(claimNumberSearch) ? null : claimNumberSearch,
-            PageNumber = query.PageNumber,
-            PageSize = query.PageSize
+            ClaimNumberSearch = NormaliseClaimNumberSearch(query.ClaimNumber)
         };
+
+        IReadOnlyDictionary<ClaimStatus, int> counts =
+            await _claimRepository.CountByStatusAsync(criteria, cancellationToken);
+
+        // Every defined status is returned, so the client never has to guess what a missing entry means.
+        // A status stored in the database but not defined in the enum is still part of the total.
+        ClaimStatusCount[] perStatus = Enum.GetValues<ClaimStatus>()
+            .Select(status => new ClaimStatusCount
+            {
+                Status = status,
+                Count = counts.TryGetValue(status, out int count) ? count : 0
+            })
+            .ToArray();
+
+        return ServiceResult<ClaimStatusCounts>.Success(new ClaimStatusCounts
+        {
+            TotalCount = counts.Values.Sum(),
+            Counts = perStatus
+        });
+    }
+
+    private static ClaimListCriteria ToCriteria(ClaimListQuery query) => new()
+    {
+        AdjusterId = query.AdjusterId,
+        Status = query.ClaimStatus,
+        IncidentDateFrom = query.IncidentDateFrom,
+        IncidentDateTo = query.IncidentDateTo,
+        ClaimNumberSearch = NormaliseClaimNumberSearch(query.ClaimNumber),
+        PageNumber = query.PageNumber,
+        PageSize = query.PageSize
+    };
+
+    private static string? NormaliseClaimNumberSearch(string? claimNumber)
+    {
+        string? trimmed = claimNumber?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 }

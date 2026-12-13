@@ -114,6 +114,41 @@ public sealed class ClaimListQueryValidatorTests
             errors.Keys.Order());
     }
 
+    [Fact]
+    public void StatusCountQuery_Default_And_AtTheLimits_IsValid()
+    {
+        Assert.Empty(_validator.Validate(new ClaimStatusCountQuery()));
+        Assert.Empty(_validator.Validate(new ClaimStatusCountQuery
+        {
+            AdjusterId = Guid.NewGuid(),
+            IncidentDateFrom = new DateOnly(2026, 4, 1),
+            IncidentDateTo = new DateOnly(2026, 4, 1),
+            ClaimNumber = $"  {new string('C', ClaimListQuery.ClaimNumberMaxLength)}  "
+        }));
+    }
+
+    [Fact]
+    public void StatusCountQuery_UsesTheSameFilterRulesAsTheList()
+    {
+        IReadOnlyDictionary<string, string[]> errors = _validator.Validate(new ClaimStatusCountQuery
+        {
+            AdjusterId = Guid.Empty,
+            IncidentDateFrom = new DateOnly(2026, 4, 2),
+            IncidentDateTo = new DateOnly(2026, 4, 1),
+            ClaimNumber = new string('C', ClaimListQuery.ClaimNumberMaxLength + 1)
+        });
+
+        Assert.Equal(
+            new[] { nameof(ClaimListQuery.AdjusterId), nameof(ClaimListQuery.ClaimNumber), nameof(ClaimListQuery.IncidentDateTo) },
+            errors.Keys.Order());
+    }
+
+    [Fact]
+    public void StatusCountQuery_Null_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => _validator.Validate((ClaimStatusCountQuery)null!));
+    }
+
     private void AssertSingleError(ClaimListQuery query, string expectedKey)
     {
         KeyValuePair<string, string[]> error = Assert.Single(_validator.Validate(query));

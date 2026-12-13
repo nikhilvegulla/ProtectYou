@@ -123,6 +123,34 @@ public sealed class RepositoryParameterTests
         AssertParameter(command, "Offset", DbType.Int64, 0L);
     }
 
+    [Fact]
+    public async Task ClaimRepository_CountByStatus_SendsTypedFilters_WithStatusAlwaysNull()
+    {
+        var factory = new FakeConnectionFactory();
+        await using var dbContext = new ProtectYouDbContext(factory);
+        Guid adjusterId = Guid.NewGuid();
+
+        IReadOnlyDictionary<ClaimStatus, int> counts = await new ClaimRepository(dbContext, TestMappers.Mapper)
+            .CountByStatusAsync(new ClaimListCriteria
+            {
+                AdjusterId = adjusterId,
+                Status = ClaimStatus.Approved,
+                IncidentDateFrom = new DateOnly(2026, 1, 1),
+                IncidentDateTo = new DateOnly(2026, 6, 30),
+                ClaimNumberSearch = "50%"
+            });
+
+        Assert.Empty(counts);
+        RecordedCommand command = Assert.Single(Assert.Single(factory.CreatedConnections).RecordedCommands);
+        Assert.Contains("GROUP BY Status", command.CommandText);
+        AssertParameter(command, "AdjusterId", DbType.Guid, adjusterId);
+        AssertParameter(command, "Status", DbType.Int16, null);
+        AssertParameter(command, "IncidentDateFrom", DbType.Date, new DateOnly(2026, 1, 1));
+        AssertParameter(command, "IncidentDateTo", DbType.Date, new DateOnly(2026, 6, 30));
+        AssertParameter(command, "ClaimNumberPattern", DbType.String, @"%50\%%");
+        Assert.DoesNotContain(command.Parameters, parameter => parameter.Name is "Offset" or "PageSize");
+    }
+
     [Theory]
     [InlineData("CLM-1", "%CLM-1%")]
     [InlineData("50%", @"%50\%%")]

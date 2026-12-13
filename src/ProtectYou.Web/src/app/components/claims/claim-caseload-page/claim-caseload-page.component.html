@@ -1,0 +1,80 @@
+<header class="page-header">
+  <p class="eyebrow">Claims</p>
+  <h1>Caseload</h1>
+  <p class="page-description">
+    All motor and property claims, newest first. Search by claim number, narrow by stage or incident date, and open a
+    claim to work on it.
+  </p>
+</header>
+
+<app-claim-caseload-summary
+  [state]="countsState()"
+  [selectedStatus]="query().claimStatus"
+  (statusSelected)="onStatusSelected($event)"
+  (retry)="retryCounts()"
+/>
+
+<section class="panel" aria-labelledby="caseload-claims-heading">
+  <div class="panel-header">
+    <h2 id="caseload-claims-heading">Claims</h2>
+    <app-claim-caseload-filters [filters]="filters()" (filtersChange)="onFiltersChange($event)" (clear)="clearFilters()" />
+  </div>
+
+  <p class="visually-hidden" aria-live="polite" aria-atomic="true">{{ resultAnnouncement() }}</p>
+
+  @if (claimsError(); as error) {
+    <div class="state state--error" role="alert">
+      <h3>{{ error.title }}</h3>
+      @if (error.detail) {
+        <p>{{ error.detail }}</p>
+      }
+      @if (error.traceId) {
+        <p class="reference">Reference: <code>{{ error.traceId }}</code></p>
+      }
+      <button type="button" class="button button--primary" (click)="retryClaims()">Try again</button>
+    </div>
+  } @else {
+    @if (claimsPage(); as page) {
+      @if (page.items.length > 0) {
+        <app-claim-caseload-table [claims]="page.items" [caption]="tableCaption()" />
+        <app-claim-caseload-pagination
+          [pageNumber]="page.pageNumber"
+          [pageSize]="page.pageSize"
+          [totalCount]="page.totalCount"
+          [totalPages]="page.totalPages"
+          (pageChange)="onPageChange($event)"
+          (pageSizeChange)="onPageSizeChange($event)"
+        />
+      } @else if (page.totalCount > 0) {
+        <div class="state">
+          <h3>This page has no claims</h3>
+          <p>There are {{ page.totalCount }} matching claims, but page {{ page.pageNumber }} is past the end.</p>
+          <button type="button" class="button button--primary" (click)="onPageChange(1)">Go to the first page</button>
+        </div>
+      } @else if (hasActiveFilters()) {
+        <div class="state">
+          <h3>No claims match these filters</h3>
+          <p>Try a different claim number, status or incident date range.</p>
+          <button type="button" class="button button--primary" (click)="clearFilters()">Clear filters</button>
+        </div>
+      } @else {
+        <div class="state">
+          <h3>The caseload is empty</h3>
+          <p>There are no claims yet.</p>
+        </div>
+      }
+    } @else {
+      <div class="skeleton" data-testid="claims-loading" aria-hidden="true">
+        @for (row of skeletonRows; track row) {
+          <div class="skeleton-row">
+            <span class="skeleton-cell skeleton-cell--wide"></span>
+            <span class="skeleton-cell"></span>
+            <span class="skeleton-cell"></span>
+            <span class="skeleton-cell skeleton-cell--narrow"></span>
+            <span class="skeleton-cell"></span>
+          </div>
+        }
+      </div>
+    }
+  }
+</section>

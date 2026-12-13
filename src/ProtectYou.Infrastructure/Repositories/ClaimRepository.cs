@@ -91,6 +91,20 @@ public sealed class ClaimRepository : IClaimRepository
             _mapper.Map<List<ClaimListItem>>(rows), criteria.PageNumber, criteria.PageSize, totalCount);
     }
 
+    public async Task<IReadOnlyDictionary<ClaimStatus, int>> CountByStatusAsync(
+        ClaimListCriteria criteria,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(criteria);
+
+        DynamicParameters parameters = CreateFilterParameters(criteria, status: null);
+
+        IReadOnlyList<DbClaimStatusCount> rows = await _dbContext.QueryAsync<DbClaimStatusCount>(
+            ClaimQueries.CountClaimsByStatus, parameters, cancellationToken);
+
+        return rows.ToDictionary(row => (ClaimStatus)row.Status, row => row.ClaimCount);
+    }
+
     /// <summary>
     /// Builds a LIKE "contains" pattern that matches <paramref name="value"/> literally, for use with
     /// <c>ESCAPE '\'</c>. The escape character itself is escaped first.
@@ -108,10 +122,18 @@ public sealed class ClaimRepository : IClaimRepository
 
     private static DynamicParameters CreateSearchParameters(ClaimListCriteria criteria)
     {
+        DynamicParameters parameters = CreateFilterParameters(criteria, criteria.Status);
+        parameters.Add("Offset", criteria.Offset, DbType.Int64);
+        parameters.Add("PageSize", criteria.PageSize, DbType.Int32);
+        return parameters;
+    }
+
+    private static DynamicParameters CreateFilterParameters(ClaimListCriteria criteria, ClaimStatus? status)
+    {
         // Explicit types so NULL filters are typed and Status is sent as SMALLINT, not INT.
         var parameters = new DynamicParameters();
         parameters.Add("AdjusterId", criteria.AdjusterId, DbType.Guid);
-        parameters.Add("Status", criteria.Status is { } status ? (short)status : null, DbType.Int16);
+        parameters.Add("Status", status is { } value ? (short)value : null, DbType.Int16);
         parameters.Add("IncidentDateFrom", criteria.IncidentDateFrom, DbType.Date);
         parameters.Add("IncidentDateTo", criteria.IncidentDateTo, DbType.Date);
         parameters.Add(
@@ -119,8 +141,6 @@ public sealed class ClaimRepository : IClaimRepository
             criteria.ClaimNumberSearch is null ? null : ToContainsPattern(criteria.ClaimNumberSearch),
             DbType.String,
             size: ClaimNumberPatternSize);
-        parameters.Add("Offset", criteria.Offset, DbType.Int64);
-        parameters.Add("PageSize", criteria.PageSize, DbType.Int32);
         return parameters;
     }
 

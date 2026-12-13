@@ -4,7 +4,7 @@ A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-f
 
 **Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
-> **Status: backend Milestone 3 complete; Angular frontend scaffolded.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change) and history, with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, routing, environment configuration, typed API services and error interceptor, but no claim screens yet. Documents, repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+> **Status: backend Milestone 3 complete; frontend caseload in place.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change) and history, with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, typed API services, error interceptor and the first feature, the **claims caseload** (overview counts, filters, server-side paginated table); claim details and the workflow screens are not built yet. Documents, repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
 ---
 
@@ -159,7 +159,7 @@ The `ProtectYou/` folder at the root holds the original Visual Studio Web API te
 
 ### Frontend structure (scaffold)
 
-`src/ProtectYou.Web/` is an Angular 19 CLI project (standalone components, strict TypeScript and strict templates, SCSS, Karma and Jasmine). No claim screens exist yet; the scaffold provides the structure and the API client layer they will use.
+`src/ProtectYou.Web/` is an Angular 19 CLI project (standalone components, strict TypeScript and strict templates, SCSS, Karma and Jasmine). The first feature, the claims caseload, is built (see [Claims caseload (frontend)](#claims-caseload-frontend)); claim details and the workflow screens are not.
 
 ```
 src/ProtectYou.Web/
@@ -169,21 +169,46 @@ src/ProtectYou.Web/
     ├── styles.scss                Design tokens, base typography, focus style, reduced motion
     └── app/
         ├── app.config.ts          provideRouter, provideHttpClient(withInterceptors([errorInterceptor]))
-        ├── app.routes.ts          Lazy routes: "" home page, "**" not-found page
+        ├── app.routes.ts          Lazy routes: "" redirects to /claims, "claims" caseload page, "**" not-found page
         ├── layouts/app-shell/     Skip link, header, labelled navigation, <main> with the router outlet
-        ├── components/            home/home-page, not-found/not-found-page (claim pages come next)
+        ├── components/            claims/: claim-caseload-page (routed), claim-caseload-summary, claim-caseload-filters,
+        │                          claim-caseload-table, claim-caseload-pagination, claim-status-badge;
+        │                          not-found/not-found-page
         ├── models/                DTOs and enums mirroring the backend contract, by entity:
         │                          claim/, payment/, policy/, user/, document/, common/ (PagedResultDto,
-        │                          ProblemDetailsDto, ApiError, ApiErrorCode)
+        │                          ProblemDetailsDto, ApiError, ApiErrorCode, LoadState); caseload view models
+        │                          (ClaimCaseloadQuery, ClaimStatusCounts, CaseloadSummaryCard)
         ├── services/              ApiService (abstract), ClaimService, PaymentService
         ├── interceptors/          errorInterceptor (functional)
         └── pipes/                 claimStatusLabel, paymentStatusLabel
 ```
 
 - **`ApiService`** is an abstract class with `inject(HttpClient)`, the base URL from `environment.apiBaseUrl`, and protected typed `get`, `post` and `put` methods (the only verbs the API uses). It encodes route segments and has no entity logic or error handling.
-- **`ClaimService`** covers list, details, status, financial assessment, approval and history; **`PaymentService`** covers payment history, recording (with a caller-supplied `Idempotency-Key`) and payment status changes. Every public method returns a typed `Observable<…Dto>`. There is no `DocumentService` or `UserService` because the API has no document or user endpoints.
+- **`ClaimService`** covers list, status counts (see the caseload), details, status, financial assessment, approval and history; **`PaymentService`** covers payment history, recording (with a caller-supplied `Idempotency-Key`) and payment status changes. Every public method returns a typed `Observable<…Dto>`. There is no `DocumentService` or `UserService` because the API has no document or user endpoints.
 - **`errorInterceptor`** turns every `HttpErrorResponse` into an `ApiError` (`status`, the backend `code` as sent, `title`, `detail`, `fieldErrors`, `traceId`, `retryAfterSeconds`, `isNetworkError`) and rethrows it. It never shows a message itself; status `0` becomes a network error, and a body that is not ProblemDetails still produces an `ApiError` with a generic title.
 - **Models** follow the API's JSON exactly: camelCase properties, numeric enums with the backend values, dates as strings (`yyyy-MM-dd` for `DateOnly`), money as numbers, `rowVersion` as the backend's base64 string, optional values as `T | null`.
+
+### Claims caseload (frontend)
+
+The first frontend feature (`/claims`, the landing page) is the adjuster's daily worklist. It uses `GET /api/v1/claims` and `GET /api/v1/claims/status-counts`. It makes no claim about markets: there is no market model, so the page describes the list as all motor and property claims.
+
+| Part | Behaviour |
+|---|---|
+| Overview cards | All claims; Awaiting triage (Submitted); Under review (UnderReview); Pending information (PendingInformation); Awaiting settlement (Approved, PartiallyApproved, PartiallySettled); Closed (Settled, Rejected). Every status belongs to exactly one stage. The counts come from one `GET /api/v1/claims/status-counts` request, so they cover the whole filtered dataset, not the visible page; grouped cards add real per-status counts. Counts follow the claim-number and incident-date filters but not the status filter, so every stage stays visible. The three single-status cards filter the list (back to page 1); the selected card is highlighted, marked `aria-pressed` and labelled "Filtering · select to clear", and selecting it again clears the filter. Grouped cards are not clickable because the API filters by one status. |
+| Filters | Claim number search (contains, trimmed, at most 50 characters), status, incident date from/to. Applied automatically 300 ms after the last change; a "to" date before the "from" date is flagged and not applied. "Clear filters" resets them. |
+| Table | Focused on identifying claims and prioritising work: claim number and opened date, claimant, policy number and currency, incident date, adjuster, status badge (text plus colour), claimed amount and estimated liability (both in the policy's currency, which comes from `Policy.CurrencyCode` and is reliable), and a View link to `/claims/{claimId}`. Approved amount, repairer estimate, total paid and remaining approved balance are deliberately not in the caseload; they belong on the claim details page, and `GET /api/v1/claims/{claimId}` already returns them (`approvedAmount`, `repairerEstimateAmount`, `paymentSummary.settledAmount`, `paymentSummary.remainingAmount`). The list API still returns `approvedAmount`, unchanged. Amount columns are right-aligned with tabular digits and fixed widths; the name columns take the remaining width. Order is the API's fixed order, newest first. |
+| Money | The `money` pipe formats amounts with `Intl.NumberFormat` in the `currencyCode` returned for that claim (two decimals, locale grouping; for example `£4,200.00`, `A$18,500.00`, `SGD 3,100.00`). The authoritative currency is `Policy.CurrencyCode` (`CHAR(3) NOT NULL`), reached through `Claim.PolicyId` (`NOT NULL` foreign key); claims have no currency of their own. No currency is assumed: if the code is missing or not a valid ISO 4217 code, the amount is shown as a plain number. Missing names, policy number or currency show a dash (announced as "not available" to screen readers), and a neutral notice above the table counts the affected claims on the page. |
+| Pagination | Server-side, using the API's `totalCount` and `totalPages`: First, Previous, Next, Last (disabled at the ends), "Showing 26–50 of 60 claims", rows per page 10, 25 or 50 (default 25). Any filter or stage change and any page-size change returns to page 1. |
+| States | Skeleton rows while loading; an error panel with the API's title, detail and `traceId` and a "Try again" button; separate empty states for "no claims at all", "no claims match these filters" (with Clear filters) and "page past the end" (with Go to the first page). The counts have their own error message and retry, so a failed count never hides the list. |
+| URL | Filters and paging live in the query string (`/claims?claimStatus=2&claimNumber=CLM&pageNumber=2`), so a view can be bookmarked, reloaded and reached with Back. Typing replaces the history entry; paging and card selection add one. Malformed values in a hand-edited URL fall back to the defaults. |
+| Accessibility | Landmarks, a `search` form with a label for every control, a `fieldset`/`legend` for the date range, a table with a caption, `scope` headers and a row header per claim, a keyboard-focusable scroll region for the table on narrow screens, and an `aria-live` region announcing "N claims found". |
+
+Design decisions:
+- **API extension (approved before coding).** The list returned only IDs for the adjuster, claimant and policy and no currency, so the table would have shown GUIDs and amounts with no currency across six markets. The list endpoint now also returns `adjusterName`, `claimantName`, `policyNumber` and `currencyCode` (see `GET /api/v1/claims`).
+- **Adjuster filter deferred (deliberate MVP scope decision).** The API supports `adjusterId`, but there is no endpoint that lists adjusters, and adding one (with a `UserService`) only for this filter was ruled out. The caseload shows every claim with the adjuster's name in the table; filtering by adjuster is left for when authentication provides "my caseload".
+- **Stage mapping.** Awaiting settlement includes PartiallySettled as well as Approved and PartiallyApproved, because a partly paid claim still has an approved amount outstanding and would otherwise belong to no stage.
+- **Counts from one aggregate request.** The first version had no aggregate endpoint and made eight parallel single-row list requests (one per status) whenever the claim-number or date filters changed. `GET /api/v1/claims/status-counts` replaced them with one `GROUP BY` query, so a page load is two API requests: the list and the counts. Counts are re-fetched only when the claim-number or date filters change, not on paging or a stage selection. No exposure totals are shown, because summing amounts would need a further endpoint.
+- **State:** signals for what the template reads, RxJS (`switchMap`, `combineLatest`, `distinctUntilChanged`) for loading, so a newer query cancels an older request. No state library.
 
 ### Frontend engineering standards
 
@@ -421,6 +446,7 @@ Other simplifications:
 |---|---|---|---|
 | GET | `/health` | Database connectivity check (runs `SELECT 1;` with Dapper) | `200` when healthy, `503` when unhealthy |
 | GET | `/api/v1/claims` | Paged, filtered claim list, newest first | `200` page, `400` `ValidationProblemDetails` |
+| GET | `/api/v1/claims/status-counts` | Number of claims in each status for the list's filters (without status and paging), in one query | `200` counts, `400` `ValidationProblemDetails` |
 | GET | `/api/v1/claims/{claimId}` | One claim with claimant, adjuster, policy, payment summary, documents and history | `200` details, `400` invalid ID, `404` not found |
 | POST | `/api/v1/claims/{claimId}/status` | Manual workflow status transition (UnderReview, PendingInformation, Rejected), recorded in the claim history | `200` result, `400` invalid request or a status set by another workflow, `404` not found, `409` disallowed transition or concurrency conflict |
 | PUT | `/api/v1/claims/{claimId}/financial-assessment` | Replace estimated liability and repairer estimate (UnderReview, PendingInformation) | `200` assessment, `400`, `404`, `409` status not assessable, liability below approved amount, or concurrency conflict |
@@ -510,18 +536,41 @@ Sort order is fixed: `CreatedOn` descending, then `ClaimNumber` descending as a 
     {
       "claimId": "…", "claimNumber": "CLM-0001", "status": 2, "claimedAmount": 2500.75,
       "policyId": "…", "incidentDate": "2026-11-03", "createdOn": "2026-12-01T09:00:00Z",
-      "adjusterId": "…", "claimedBy": "…", "estimatedLiability": 2000.00, "approvedAmount": null
+      "adjusterId": "…", "claimedBy": "…", "estimatedLiability": 2000.00, "approvedAmount": null,
+      "adjusterName": "Priya Raman", "claimantName": "Oliver Bennett",
+      "policyNumber": "UK-MOT-2026-0001", "currencyCode": "GBP"
     }
   ],
   "pageNumber": 1, "pageSize": 10, "totalCount": 11, "totalPages": 2
 }
 ```
 
-`status` is serialized as the numeric `ClaimStatus` value (ASP.NET Core's default enum serialization). `totalPages` is `0` when nothing matches.
+`status` is serialized as the numeric `ClaimStatus` value (ASP.NET Core's default enum serialization). `totalPages` is `0` when nothing matches. `adjusterName`, `claimantName`, `policyNumber` and `currencyCode` (the policy's ISO 4217 currency, in which every amount on the claim is expressed) were added for the caseload screen; they are additive and the earlier fields are unchanged.
 
 `400` response: an RFC 7807 `ValidationProblemDetails` (`application/problem+json`) whose `errors` are keyed by parameter name, for example `{ "errors": { "PageSize": ["PageSize must be between 1 and 100."] } }`. Values that cannot be parsed at all (for example `pageNumber=abc` or `claimStatus=NotAStatus`) are rejected by ASP.NET Core model binding with the same response shape before the service runs.
 
-How it works: `ClaimsController` only binds the query and translates the service result into `200` or `400`. `ClaimService` validates the query with `ClaimListQueryValidator`, normalises it into `ClaimListCriteria` (the repository never sees the HTTP query DTO) and calls `IClaimRepository.SearchAsync`. The repository runs two parameterized Dapper queries from `ClaimQueries`, `CountClaims` and `SearchClaims`. Both share one `WHERE` fragment in which a `NULL` parameter disables its filter, and both use `OPTION (RECOMPILE)` so each call gets a plan for the filters actually supplied. Parameters are built with `DynamicParameters` and explicit types: `Status` as `SMALLINT`, dates as `DATE`, `Offset` as `BIGINT`. The offset is computed as `((long)pageNumber - 1) * pageSize`, so `pageNumber=2147483647` cannot overflow. The claim-number search is escaped (`\` first, then `%`, `_`, `[`) and matched with `LIKE … ESCAPE '\'`. The page query is skipped when the count is zero. The request's `CancellationToken` is passed through the controller, service, repository and Dapper.
+How it works: `ClaimsController` only binds the query and translates the service result into `200` or `400`. `ClaimService` validates the query with `ClaimListQueryValidator`, normalises it into `ClaimListCriteria` (the repository never sees the HTTP query DTO) and calls `IClaimRepository.SearchAsync`. The repository runs two parameterized Dapper queries from `ClaimQueries`, `CountClaims` and `SearchClaims`. Both share one `WHERE` fragment in which a `NULL` parameter disables its filter, and both use `OPTION (RECOMPILE)` so each call gets a plan for the filters actually supplied. Parameters are built with `DynamicParameters` and explicit types: `Status` as `SMALLINT`, dates as `DATE`, `Offset` as `BIGINT`. The offset is computed as `((long)pageNumber - 1) * pageSize`, so `pageNumber=2147483647` cannot overflow. The claim-number search is escaped (`\` first, then `%`, `_`, `[`) and matched with `LIKE … ESCAPE '\'`. The page query is skipped when the count is zero. `SearchClaims` selects the page from `dbo.Claim` alone (same filter and order as the count) in a derived table and only then joins those rows to `dbo.[User]` (adjuster and claimant) and `dbo.Policy` for the display columns; the foreign keys are `NOT NULL`, so the joins are inner. The request's `CancellationToken` is passed through the controller, service, repository and Dapper.
+
+### `GET /api/v1/claims/status-counts`
+
+Counts the claims in each status that match the same filters as the list. Parameters: `adjusterId`, `incidentDateFrom`, `incidentDateTo` and `claimNumber`, with the list's rules (validated by the same `ClaimListQueryValidator` filter rules, so the same `400` responses). There is no status filter, because the counts are broken down by status, and no paging; a `claimStatus` parameter is ignored.
+
+`200` response (from the demo data):
+
+```json
+{
+  "totalCount": 12,
+  "counts": [
+    { "status": 1, "count": 2 }, { "status": 2, "count": 3 }, { "status": 3, "count": 1 },
+    { "status": 4, "count": 2 }, { "status": 5, "count": 1 }, { "status": 6, "count": 1 },
+    { "status": 7, "count": 1 }, { "status": 8, "count": 1 }
+  ]
+}
+```
+
+Every defined status is returned, in enum order, with `0` when none match, so the client never has to interpret a missing entry. `totalCount` equals the list's `totalCount` for the same filters.
+
+How it works: `ClaimService.GetStatusCountsAsync` validates the query, builds `ClaimListCriteria` without a status (the claim-number search is trimmed exactly as for the list) and calls `IClaimRepository.CountByStatusAsync`. That runs one parameterized query, `ClaimQueries.CountClaimsByStatus` (`SELECT Status, COUNT(*) … GROUP BY Status OPTION (RECOMPILE)`), using the same shared `WHERE` fragment and typed parameters as the list, with `@Status` always `NULL`. The service zero-fills the statuses the query did not return. The route is a literal segment, so ASP.NET Core matches it before `{claimId}`.
 
 ### `GET /api/v1/claims/{claimId}`
 
@@ -928,7 +977,7 @@ npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 
 > **Placeholder.** Will be expanded as implementation progresses.
 
-- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record and list) and history. There are no endpoints for documents or repairer communication. The Angular frontend is a scaffold (shell, routing, typed API services, error interceptor) with no claim screens.
+- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record and list) and history. There are no endpoints for documents or repairer communication. The Angular frontend has the claims caseload; claim details, status changes, assessment, approval and payment screens are not built yet.
 - Completed and Failed payments are final: there is no reversal or refund flow.
 - The `Idempotency-Key` header is optional, for backward compatibility. Without it, a blind retry is rejected by the row-version check (no duplicate), but a client that reloads the claim and resends can still record the payment twice. Making the key required is a one-line validator change once clients send it. Stored keys are never purged.
 - Recording a payment that does not change the claim's status (pending, failed, or a completed one while already PartiallySettled) has no claim-history entry; the payment row itself is the record. Payment **status changes** are recorded (`FieldName = PaymentStatus`).
@@ -950,7 +999,14 @@ npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 - The test projects use the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
 - LocalDB-based setup is Windows-only.
 - The API has no CORS policy. The Angular frontend reaches it through the Angular dev-server proxy in development (verified on 2026-12-13 with read-only `GET` calls through the proxy); serving the frontend from a different origin would need a CORS policy in the API. The production environment assumes the API is served on the same origin as the app.
-- The frontend `ClaimService` and `PaymentService` are tested with `HttpTestingController` (URLs, methods, bodies, headers), not against the running API; no page uses them yet. Their DTOs were written from the backend classes by hand, and nothing generates or checks them automatically against the API contract.
+- An API process built before the list change returns no `claimantName`, `adjusterName`, `policyNumber` or `currencyCode`; the caseload then shows dashes, amounts without a currency and a notice, instead of guessing. **Rebuild and restart the API after pulling backend changes** (in Visual Studio: stop, then start, which rebuilds `bin\Debug`; or `dotnet run --project src/ProtectYou.API --launch-profile https`). Builds with `--artifacts-path` do not update `bin\Debug`.
+- `Policy.CurrencyCode` has no `CHECK` constraint, so the database accepts any three characters. Not changed (no schema change was requested); proposed: `CONSTRAINT CK_Policy_CurrencyCode CHECK (CurrencyCode LIKE '[A-Z][A-Z][A-Z]' COLLATE Latin1_General_BIN)` in a new numbered script plus the setup script. The frontend already treats a malformed code as missing.
+- The caseload's View link goes to `/claims/{claimId}`, which has no page yet, so it shows "Page not found" until claim details is built.
+- The caseload has no adjuster filter (deliberately deferred; see Claims caseload). Every caller sees every claim.
+- The caseload's counts and list are two separate requests (each its own query), so a claim changed between them can make them disagree briefly.
+- Caseload sorting is fixed (newest first) because the API does not accept a sort parameter.
+- The caseload was checked in a real browser (headless Chrome screenshots at 1440, 520 and 390 px wide, the latter rendered at Chrome's minimum of about 500 px) against an API built from this code and the `localhost` `ProtectYou` demo data, with read-only requests. There are no browser end-to-end tests.
+- `PaymentService` and most `ClaimService` methods are tested with `HttpTestingController` (URLs, methods, bodies, headers), not against the running API; no page uses them yet. Their DTOs were written from the backend classes by hand, and nothing generates or checks them automatically against the API contract.
 
 ### Known Limitation: Multi-Market Support
 

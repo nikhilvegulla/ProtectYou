@@ -5,7 +5,10 @@ using ProtectYou.Core.Enums;
 
 namespace ProtectYou.Application.Tests.Fakes;
 
-/// <summary>Records <see cref="SearchAsync"/> calls; every other member is unused by the claim service.</summary>
+/// <summary>
+/// Records <see cref="SearchAsync"/> and <see cref="CountByStatusAsync"/> calls; every other member is unused
+/// by the claim service.
+/// </summary>
 internal sealed class FakeClaimRepository : IClaimRepository
 {
     public List<(ClaimListCriteria Criteria, CancellationToken CancellationToken)> SearchCalls { get; } = [];
@@ -18,6 +21,18 @@ internal sealed class FakeClaimRepository : IClaimRepository
     {
         SearchCalls.Add((criteria, cancellationToken));
         return Task.FromResult(SearchResult);
+    }
+
+    public List<(ClaimListCriteria Criteria, CancellationToken CancellationToken)> CountCalls { get; } = [];
+
+    public IReadOnlyDictionary<ClaimStatus, int> CountResult { get; set; } = new Dictionary<ClaimStatus, int>();
+
+    public Task<IReadOnlyDictionary<ClaimStatus, int>> CountByStatusAsync(
+        ClaimListCriteria criteria,
+        CancellationToken cancellationToken = default)
+    {
+        CountCalls.Add((criteria, cancellationToken));
+        return Task.FromResult(CountResult);
     }
 
     public Task<Claim?> GetByIdAsync(Guid claimId, CancellationToken cancellationToken = default) =>

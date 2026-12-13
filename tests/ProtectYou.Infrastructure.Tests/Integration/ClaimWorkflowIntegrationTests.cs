@@ -405,6 +405,10 @@ public sealed class ClaimWorkflowIntegrationTests : IAsyncLifetime
         public Task<PagedResult<ClaimListItem>> SearchAsync(ClaimListCriteria criteria, CancellationToken cancellationToken = default) =>
             inner.SearchAsync(criteria, cancellationToken);
 
+        public Task<IReadOnlyDictionary<ClaimStatus, int>> CountByStatusAsync(
+            ClaimListCriteria criteria, CancellationToken cancellationToken = default) =>
+            inner.CountByStatusAsync(criteria, cancellationToken);
+
         public Task CreateAsync(Claim claim, CancellationToken cancellationToken = default) =>
             inner.CreateAsync(claim, cancellationToken);
     }

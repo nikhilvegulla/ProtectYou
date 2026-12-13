@@ -9,3 +9,20 @@ export enum ClaimStatus {
   PartiallySettled = 7,
   Settled = 8
 }
+
+/** Every claim status, in lifecycle order. */
+export const CLAIM_STATUSES: readonly ClaimStatus[] = [
+  ClaimStatus.Submitted,
+  ClaimStatus.UnderReview,
+  ClaimStatus.PendingInformation,
+  ClaimStatus.Approved,
+  ClaimStatus.PartiallyApproved,
+  ClaimStatus.Rejected,
+  ClaimStatus.PartiallySettled,
+  ClaimStatus.Settled
+];
+
+/** Type guard for a status read from untrusted input such as a URL. */
+export function isClaimStatus(value: number): value is ClaimStatus {
+  return CLAIM_STATUSES.some((status) => status === value);
+}

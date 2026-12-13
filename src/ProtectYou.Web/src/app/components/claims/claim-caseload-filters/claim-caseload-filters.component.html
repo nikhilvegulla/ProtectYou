@@ -1,0 +1,46 @@
+<form class="filters" [formGroup]="form" role="search" aria-label="Filter claims" (submit)="$event.preventDefault()">
+  <div class="field field--search">
+    <label for="filter-claim-number">Claim number</label>
+    <input
+      id="filter-claim-number"
+      type="search"
+      formControlName="claimNumber"
+      placeholder="e.g. CLM-2026-0004"
+      autocomplete="off"
+      [attr.maxlength]="claimNumberMaxLength"
+    />
+  </div>
+
+  <div class="field">
+    <label for="filter-status">Status</label>
+    <select id="filter-status" formControlName="claimStatus">
+      <option [ngValue]="null">All statuses</option>
+      @for (status of statuses; track status) {
+        <option [ngValue]="status">{{ status | claimStatusLabel }}</option>
+      }
+    </select>
+  </div>
+
+  <fieldset class="date-range" [attr.aria-describedby]="dateRangeInvalid ? 'filter-date-error' : null">
+    <legend>Incident date</legend>
+    <div class="date-range-fields">
+      <div class="field">
+        <label for="filter-date-from">From</label>
+        <input id="filter-date-from" type="date" formControlName="incidentDateFrom" [attr.aria-invalid]="dateRangeInvalid" />
+      </div>
+      <div class="field">
+        <label for="filter-date-to">To</label>
+        <input id="filter-date-to" type="date" formControlName="incidentDateTo" [attr.aria-invalid]="dateRangeInvalid" />
+      </div>
+    </div>
+    @if (dateRangeInvalid) {
+      <p id="filter-date-error" class="field-error" role="alert">The "to" date must be on or after the "from" date.</p>
+    }
+  </fieldset>
+
+  <div class="filters-actions">
+    <button type="button" class="button button--secondary" [disabled]="!hasActiveFilters()" (click)="clear.emit()">
+      Clear filters
+    </button>
+  </div>
+</form>

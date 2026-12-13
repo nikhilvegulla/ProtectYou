@@ -14,4 +14,9 @@ export interface ClaimListItemDto {
   readonly claimedBy: string;
   readonly estimatedLiability: number;
   readonly approvedAmount: number | null;
+  readonly adjusterName: string;
+  readonly claimantName: string;
+  readonly policyNumber: string;
+  /** ISO 4217 code of the policy; every amount on the claim is in this currency. */
+  readonly currencyCode: string;
 }

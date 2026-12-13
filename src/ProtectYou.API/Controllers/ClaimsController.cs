@@ -46,6 +46,22 @@ public sealed class ClaimsController : ControllerBase
         return result.Succeeded ? Ok(result.Value) : ToErrorResult(result);
     }
 
+    /// <summary>
+    /// Counts the claims in each status that match the same filters as the list (without status and paging).
+    /// </summary>
+    /// <remarks>The literal route segment takes precedence over <c>{claimId}</c>.</remarks>
+    [HttpGet("status-counts")]
+    [ProducesResponseType(typeof(ClaimStatusCounts), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<ClaimStatusCounts>> GetStatusCountsAsync(
+        [FromQuery] ClaimStatusCountQuery query,
+        CancellationToken cancellationToken)
+    {
+        ServiceResult<ClaimStatusCounts> result = await _claimService.GetStatusCountsAsync(query, cancellationToken);
+
+        return result.Succeeded ? Ok(result.Value) : ToErrorResult(result);
+    }
+
     /// <summary>Returns one claim with its parties, policy, payment summary, documents and history.</summary>
     /// <remarks>
     /// The route has no <c>:guid</c> constraint on purpose: a malformed ID is a 400 (model binding),
