@@ -1,48 +1,50 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using ProtectYou.Application.DTOs;
+using ProtectYou.Application.Interfaces;
+using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
+using ProtectYou.Infrastructure.Tests.Integration;
 
 namespace ProtectYou.API.Tests;
 
-public sealed class ClaimsControllerTests : IDisposable
+/// <summary>
+/// <c>GET /api/v1/claims</c> through the real API and a throwaway SQL Server database. The database is
+/// shared by the whole test run, so every test filters by its own new adjuster.
+/// </summary>
+[Collection(SqlServerDatabaseFixture.CollectionName)]
+[Trait("Category", "Integration")]
+public sealed class ClaimsControllerTests : IAsyncLifetime
 {
     private const string ClaimsUrl = "/api/v1/claims";
 
-    private readonly ClaimsApiFactory _factory = new();
+    private readonly SqlServerDatabaseFixture _database;
+    private readonly ClaimsApiFactory _factory;
     private readonly HttpClient _client;
+    private ClaimParties _parties = null!;
 
-    public ClaimsControllerTests()
+    public ClaimsControllerTests(SqlServerDatabaseFixture database)
     {
+        _database = database;
+        _factory = new ClaimsApiFactory(database.ConnectionString);
         _client = _factory.CreateClient();
     }
 
-    public void Dispose()
+    public async Task InitializeAsync() => _parties = await ClaimParties.CreateAsync(_database);
+
+    public async Task DisposeAsync()
     {
         _client.Dispose();
-        _factory.Dispose();
+        await _factory.DisposeAsync();
     }
 
     [Fact]
-    public async Task Get_WithoutParameters_Returns200WithThePage()
+    public async Task Get_Returns200WithThePage_AndDefaultPaging()
     {
-        var item = new ClaimListItem
-        {
-            ClaimId = Guid.NewGuid(),
-            ClaimNumber = "CLM-0001",
-            Status = ClaimStatus.UnderReview,
-            ClaimedAmount = 2_500.75m,
-            PolicyId = Guid.NewGuid(),
-            IncidentDate = new DateOnly(2026, 11, 3),
-            CreatedOn = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc),
-            AdjusterId = Guid.NewGuid(),
-            ClaimedBy = Guid.NewGuid(),
-            EstimatedLiability = 2_000m,
-            ApprovedAmount = null
-        };
-        _factory.ClaimRepository.SearchResult = new PagedResult<ClaimListItem>([item], 1, 10, 11);
+        Claim claim = await InsertClaimAsync(c => c.Status = ClaimStatus.UnderReview);
 
-        HttpResponseMessage response = await _client.GetAsync(ClaimsUrl);
+        HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}?adjusterId={_parties.AdjusterId}");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
@@ -51,62 +53,108 @@ public sealed class ClaimsControllerTests : IDisposable
         JsonElement root = body.RootElement;
         Assert.Equal(1, root.GetProperty("pageNumber").GetInt32());
         Assert.Equal(10, root.GetProperty("pageSize").GetInt32());
-        Assert.Equal(11, root.GetProperty("totalCount").GetInt32());
-        Assert.Equal(2, root.GetProperty("totalPages").GetInt32());
+        Assert.Equal(1, root.GetProperty("totalCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("totalPages").GetInt32());
 
-        JsonElement first = Assert.Single(root.GetProperty("items").EnumerateArray());
-        Assert.Equal(item.ClaimId, first.GetProperty("claimId").GetGuid());
-        Assert.Equal("CLM-0001", first.GetProperty("claimNumber").GetString());
-        Assert.Equal((int)ClaimStatus.UnderReview, first.GetProperty("status").GetInt32());
-        Assert.Equal(2_500.75m, first.GetProperty("claimedAmount").GetDecimal());
-        Assert.Equal("2026-11-03", first.GetProperty("incidentDate").GetString());
-        Assert.Equal(JsonValueKind.Null, first.GetProperty("approvedAmount").ValueKind);
-
-        ClaimListCriteria criteria = SingleSearchCriteria();
-        Assert.Equal(1, criteria.PageNumber);
-        Assert.Equal(10, criteria.PageSize);
-        Assert.Null(criteria.AdjusterId);
-        Assert.Null(criteria.Status);
-        Assert.Null(criteria.ClaimNumberSearch);
+        JsonElement item = Assert.Single(root.GetProperty("items").EnumerateArray());
+        Assert.Equal(claim.ClaimId, item.GetProperty("claimId").GetGuid());
+        Assert.Equal(claim.ClaimNumber, item.GetProperty("claimNumber").GetString());
+        Assert.Equal((int)ClaimStatus.UnderReview, item.GetProperty("status").GetInt32());
+        Assert.Equal(claim.ClaimedAmount, item.GetProperty("claimedAmount").GetDecimal());
+        Assert.Equal(_parties.PolicyId, item.GetProperty("policyId").GetGuid());
+        Assert.Equal("2026-11-03", item.GetProperty("incidentDate").GetString());
+        Assert.Equal(_parties.AdjusterId, item.GetProperty("adjusterId").GetGuid());
+        Assert.Equal(_parties.ClaimantId, item.GetProperty("claimedBy").GetGuid());
+        Assert.Equal(claim.EstimatedLiability, item.GetProperty("estimatedLiability").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, item.GetProperty("approvedAmount").ValueKind);
     }
 
     [Fact]
-    public async Task Get_BindsEveryQueryParameter()
+    public async Task Get_AppliesEveryFilter_AndMatchesTheClaimNumberLiterally()
     {
-        Guid adjusterId = Guid.NewGuid();
-        string url = $"{ClaimsUrl}?adjusterId={adjusterId}&claimStatus=PendingInformation" +
+        string prefix = Guid.NewGuid().ToString("N")[..12];
+        Claim match = await InsertClaimAsync(c =>
+        {
+            c.ClaimNumber = $"{prefix}-12%A";
+            c.Status = ClaimStatus.PendingInformation;
+            c.IncidentDate = new DateOnly(2026, 1, 15);
+        });
+        // Would match if '%' were a wildcard.
+        await InsertClaimAsync(c =>
+        {
+            c.ClaimNumber = $"{prefix}-12XA";
+            c.Status = ClaimStatus.PendingInformation;
+            c.IncidentDate = new DateOnly(2026, 1, 15);
+        });
+        // Wrong status, and outside the date range.
+        await InsertClaimAsync(c => c.ClaimNumber = $"{prefix}-12%B");
+        await InsertClaimAsync(c =>
+        {
+            c.ClaimNumber = $"{prefix}-12%C";
+            c.Status = ClaimStatus.PendingInformation;
+            c.IncidentDate = new DateOnly(2026, 2, 1);
+        });
+
+        string url = $"{ClaimsUrl}?adjusterId={_parties.AdjusterId}&claimStatus=PendingInformation" +
                      "&incidentDateFrom=2026-01-01&incidentDateTo=2026-01-31" +
-                     "&claimNumber=%20CLM-12%25%20&pageNumber=2&pageSize=25";
+                     $"&claimNumber=%20{prefix}-12%25%20&pageNumber=1&pageSize=25";
 
         HttpResponseMessage response = await _client.GetAsync(url);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        ClaimListCriteria criteria = SingleSearchCriteria();
-        Assert.Equal(adjusterId, criteria.AdjusterId);
-        Assert.Equal(ClaimStatus.PendingInformation, criteria.Status);
-        Assert.Equal(new DateOnly(2026, 1, 1), criteria.IncidentDateFrom);
-        Assert.Equal(new DateOnly(2026, 1, 31), criteria.IncidentDateTo);
-        Assert.Equal("CLM-12%", criteria.ClaimNumberSearch);
-        Assert.Equal(2, criteria.PageNumber);
-        Assert.Equal(25, criteria.PageSize);
+        using JsonDocument body = await ReadJsonAsync(response);
+        Assert.Equal(25, body.RootElement.GetProperty("pageSize").GetInt32());
+        JsonElement item = Assert.Single(body.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(match.ClaimId, item.GetProperty("claimId").GetGuid());
+    }
+
+    [Fact]
+    public async Task Get_ReturnsTheRequestedPage_NewestFirst()
+    {
+        Claim oldest = await InsertClaimAsync();
+        await InsertClaimAsync();
+        await InsertClaimAsync();
+
+        HttpResponseMessage response = await _client.GetAsync(
+            $"{ClaimsUrl}?adjusterId={_parties.AdjusterId}&pageNumber=2&pageSize=2");
+
+        using JsonDocument body = await ReadJsonAsync(response);
+        JsonElement root = body.RootElement;
+        Assert.Equal(3, root.GetProperty("totalCount").GetInt32());
+        Assert.Equal(2, root.GetProperty("totalPages").GetInt32());
+        Assert.Equal(oldest.ClaimId, Assert.Single(root.GetProperty("items").EnumerateArray()).GetProperty("claimId").GetGuid());
     }
 
     [Fact]
     public async Task Get_AcceptsNumericClaimStatus()
     {
-        HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}?claimStatus=4");
+        Claim approved = await InsertClaimAsync(c =>
+        {
+            c.Status = ClaimStatus.Approved;
+            c.ApprovedAmount = c.EstimatedLiability;
+        });
+        await InsertClaimAsync();
+
+        HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}?adjusterId={_parties.AdjusterId}&claimStatus=4");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(ClaimStatus.Approved, SingleSearchCriteria().Status);
+        using JsonDocument body = await ReadJsonAsync(response);
+        Assert.Equal(approved.ClaimId, Assert.Single(body.RootElement.GetProperty("items").EnumerateArray()).GetProperty("claimId").GetGuid());
     }
 
     [Fact]
-    public async Task Get_IntMaxValuePageNumber_IsAccepted()
+    public async Task Get_IntMaxValuePageNumber_ReturnsAnEmptyPageWithTheTotals()
     {
-        HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}?pageNumber={int.MaxValue}&pageSize=100");
+        await InsertClaimAsync();
+
+        HttpResponseMessage response = await _client.GetAsync(
+            $"{ClaimsUrl}?adjusterId={_parties.AdjusterId}&pageNumber={int.MaxValue}&pageSize=100");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(214_748_364_600L, SingleSearchCriteria().Offset);
+        using JsonDocument body = await ReadJsonAsync(response);
+        Assert.Empty(body.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(1, body.RootElement.GetProperty("totalCount").GetInt32());
+        Assert.Equal(int.MaxValue, body.RootElement.GetProperty("pageNumber").GetInt32());
     }
 
     [Theory]
@@ -121,7 +169,6 @@ public sealed class ClaimsControllerTests : IDisposable
         HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}?{queryString}");
 
         await AssertValidationProblemAsync(response, expectedField);
-        Assert.Empty(_factory.ClaimRepository.SearchCalls);
     }
 
     [Fact]
@@ -132,7 +179,6 @@ public sealed class ClaimsControllerTests : IDisposable
         HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}?claimNumber={claimNumber}");
 
         await AssertValidationProblemAsync(response, "ClaimNumber");
-        Assert.Empty(_factory.ClaimRepository.SearchCalls);
     }
 
     [Theory]
@@ -145,18 +191,19 @@ public sealed class ClaimsControllerTests : IDisposable
         HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}?{queryString}");
 
         await AssertValidationProblemAsync(response, expectedField);
-        Assert.Empty(_factory.ClaimRepository.SearchCalls);
     }
 
-    [Fact]
-    public async Task Get_PassesTheRequestCancellationTokenToTheRepository()
+    /// <summary>Inserts a committed claim for this test's parties.</summary>
+    private async Task<Claim> InsertClaimAsync(Action<Claim>? customise = null)
     {
-        await _client.GetAsync(ClaimsUrl);
+        Claim claim = _parties.NewClaim();
+        customise?.Invoke(claim);
 
-        Assert.True(Assert.Single(_factory.ClaimRepository.SearchCalls).CancellationToken.CanBeCanceled);
+        await using ServiceProvider provider = _database.CreateServiceProvider();
+        await using AsyncServiceScope scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Claims.CreateAsync(claim);
+        return claim;
     }
-
-    private ClaimListCriteria SingleSearchCriteria() => Assert.Single(_factory.ClaimRepository.SearchCalls).Criteria;
 
     private static async Task AssertValidationProblemAsync(HttpResponseMessage response, string expectedField)
     {

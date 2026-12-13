@@ -1,25 +1,33 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using ProtectYou.Application.Interfaces.Repositories;
 
 namespace ProtectYou.API.Tests;
 
 /// <summary>
-/// Hosts the real API pipeline (routing, model binding, validation, JSON) with the claim repository
-/// replaced by <see cref="RecordingClaimRepository"/>, so no database is needed.
+/// Hosts the real API (routing, model binding, validation, JSON, services, repositories) against a
+/// throwaway SQL Server database created by <c>SqlServerDatabaseFixture</c>. The ProtectYou database
+/// is never used.
 /// </summary>
 public sealed class ClaimsApiFactory : WebApplicationFactory<Program>
 {
-    public RecordingClaimRepository ClaimRepository { get; } = new();
+    private readonly string _connectionString;
+    private readonly Guid? _currentUserId;
+
+    /// <param name="currentUserId">The acting adjuster (<c>DevelopmentUser:UserId</c>) for endpoints that change a claim.</param>
+    public ClaimsApiFactory(string connectionString, Guid? currentUserId = null)
+    {
+        _connectionString = connectionString;
+        _currentUserId = currentUserId;
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
-        builder.UseSetting("ConnectionStrings:DefaultConnection", "Server=unused;Database=unused;");
-        builder.ConfigureTestServices(services =>
-            services.Replace(ServiceDescriptor.Singleton<IClaimRepository>(ClaimRepository)));
+        builder.UseSetting("ConnectionStrings:DefaultConnection", _connectionString);
+
+        if (_currentUserId is { } userId)
+        {
+            builder.UseSetting("DevelopmentUser:UserId", userId.ToString());
+        }
     }
 }

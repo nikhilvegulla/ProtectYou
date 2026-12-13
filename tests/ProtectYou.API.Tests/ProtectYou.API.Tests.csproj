@@ -21,6 +21,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The throwaway SQL Server database fixture and test data shared with the Infrastructure tests. -->
+    <Compile Include="..\ProtectYou.Infrastructure.Tests\Integration\SqlServerDatabaseFixture.cs" Link="Database\SqlServerDatabaseFixture.cs" />
+    <Compile Include="..\ProtectYou.Infrastructure.Tests\Integration\TestClaims.cs" Link="Database\TestClaims.cs" />
+    <None Include="..\..\database\*.sql" LinkBase="database" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\ProtectYou.API\ProtectYou.API.csproj" />
   </ItemGroup>
 
