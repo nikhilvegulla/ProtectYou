@@ -1,0 +1,29 @@
+<div class="table-wrapper">
+  <table>
+    <caption class="visually-hidden">Payments for claim {{ claimNumber() }}, oldest first</caption>
+    <thead>
+      <tr>
+        <th scope="col">Reference</th>
+        <th scope="col">Status</th>
+        <th scope="col">Paid on</th>
+        <th scope="col" class="numeric">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (payment of payments(); track payment.paymentId) {
+        <tr>
+          <td>{{ payment.paymentReference ?? '—' }}</td>
+          <td>{{ payment.paymentStatus | paymentStatusLabel }}</td>
+          <td>
+            @if (payment.paymentDate | apiTimestamp; as paidOn) {
+              {{ paidOn | date: 'd MMM y' }}
+            } @else {
+              <span class="muted">Not paid</span>
+            }
+          </td>
+          <td class="numeric">{{ payment.amount | money: currencyCode() }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>

@@ -1,0 +1,61 @@
+@if (nextStatuses().length > 0) {
+  <button type="button" class="button button--secondary button--small" (click)="open()">Update status</button>
+}
+
+<app-action-dialog heading="Update status" [busy]="submitting()">
+  <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+    <p class="form-hint">
+      Current status: <strong>{{ claim().status | claimStatusLabel }}</strong>. Approval and settlement statuses are set
+      by the approval and payment workflows.
+    </p>
+
+    @if (error(); as error) {
+      <div class="form-alert" role="alert">
+        <p><strong>{{ error.title }}</strong></p>
+        @if (error.detail) {
+          <p>{{ error.detail }}</p>
+        }
+        @if (isConflict()) {
+          <button type="button" class="button button--secondary button--small" (click)="reload()">Reload claim</button>
+        }
+      </div>
+    }
+
+    <fieldset class="form-field" [attr.aria-invalid]="submitted() && form.controls.newStatus.invalid">
+      <legend>New status</legend>
+      @for (status of nextStatuses(); track status) {
+        <label class="choice">
+          <input type="radio" formControlName="newStatus" [value]="status" />
+          {{ status | claimStatusLabel }}
+        </label>
+      }
+      @if (submitted() && form.controls.newStatus.invalid) {
+        <p class="form-error">Choose the new status.</p>
+      }
+      @for (message of fieldErrors('newStatus'); track message) {
+        <p class="form-error">{{ message }}</p>
+      }
+    </fieldset>
+
+    <div class="form-field">
+      <label for="status-reason">Reason <span class="form-hint">(optional)</span></label>
+      <textarea
+        id="status-reason"
+        rows="3"
+        formControlName="reason"
+        [attr.maxlength]="reasonMaxLength"
+        [attr.aria-invalid]="form.controls.reason.invalid || fieldErrors('reason').length > 0"
+      ></textarea>
+      @for (message of fieldErrors('reason'); track message) {
+        <p class="form-error">{{ message }}</p>
+      }
+    </div>
+
+    <div class="form-actions">
+      <button type="button" class="button button--secondary" [disabled]="submitting()" (click)="close()">Cancel</button>
+      <button type="submit" class="button button--primary" [disabled]="submitting()" [attr.aria-busy]="submitting()">
+        {{ submitting() ? 'Saving…' : 'Update status' }}
+      </button>
+    </div>
+  </form>
+</app-action-dialog>

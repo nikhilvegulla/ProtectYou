@@ -114,6 +114,65 @@ a {
   }
 }
 
+/* Form primitives for workflow dialogs (prefixed so they never clash with component-scoped class names). */
+.form-field {
+  display: grid;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-md);
+
+  label,
+  legend {
+    font-weight: 600;
+  }
+
+  input,
+  textarea,
+  select {
+    min-height: 2.5rem;
+    padding: var(--space-sm);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    font: inherit;
+  }
+
+  [aria-invalid='true'] {
+    border-color: var(--color-error);
+  }
+}
+
+.form-hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}
+
+.form-error {
+  margin: 0;
+  color: var(--color-error);
+  font-size: 0.875rem;
+}
+
+.form-alert {
+  margin: 0 0 var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid #f3c0ba;
+  border-left: 4px solid var(--color-error);
+  border-radius: var(--radius);
+  background: #fdf3f2;
+
+  p {
+    margin: 0;
+  }
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+  margin-top: var(--space-lg);
+}
+
 .button--small {
   min-height: 2rem;
   padding: 0 0.75rem;

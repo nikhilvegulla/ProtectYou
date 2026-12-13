@@ -1,0 +1,9 @@
+<dialog #dialog class="dialog" [attr.aria-labelledby]="headingId" (cancel)="onCancel($event)" (close)="closed.emit()">
+  <div class="dialog-header">
+    <h2 [id]="headingId">{{ heading() }}</h2>
+    <button type="button" class="dialog-close" aria-label="Close" [disabled]="busy()" (click)="close()">
+      <span aria-hidden="true">&times;</span>
+    </button>
+  </div>
+  <ng-content />
+</dialog>

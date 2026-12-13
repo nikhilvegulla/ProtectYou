@@ -792,6 +792,73 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 ---
 
+### 2026-12-13 — Claim details page (second frontend feature)
+
+**Prompt (summary):** build `/claims/:claimId` from `GET /api/v1/claims/{claimId}`: claim overview (number, status, claim type, incident date, description, date opened), people and policy (claimant, adjuster, policy, repairer if available), financial summary (claimed, estimated liability, repairer estimate, approved, total paid, remaining balance) in the correct currency, a chronological history timeline, read-only documents; loading, not-found and error-with-retry states; Back to Claims; no backend changes unless blocked; no mock data; no financial actions, uploads or repairer communication; do not redesign the caseload; no commit.
+
+**Inspection (AI, against the real API on an AI-started process, read-only):** the response matched the frontend `ClaimDetailsDto`. Findings that shaped the page:
+- Timestamps come without an offset (`"actionTakenOn": "2026-11-24T14:30:00"`) although the database stores UTC; displayed as-is they would be 5½ hours off in the user's time zone.
+- History actors and document uploaders are user IDs only. In the demo data the uploaders `E0000000-…` are partner repairers (`UserType` 3), whose names the API does not return.
+- There is no claim type anywhere in the schema, and no claim-to-repairer link.
+- A missing claim returns `404` with `code: ClaimNotFound`; a malformed ID returns `400` (model binding).
+
+**Decisions (AI):** none of these is a blocker for a read-only page, so the backend was not changed. Claim type and repairer details are left out rather than inferred (for example from the policy name), and reported as data-model gaps. Offset-less timestamps are read as UTC by a new `apiTimestamp` pipe. Other users are shown as "Other user (ID prefix)". `400` and `404` both show "Claim not found". History is shown oldest first, as the prompt asked ("chronological"), while the API returns newest first.
+
+**Changes (AI):**
+- `components/claims/claim-details-page/` (page, template, styles, tests) and `components/claims/claim-history-timeline/` (timeline with a pure `buildClaimTimeline` function, tests).
+- `pipes/api-timestamp.pipe.ts` (+ spec); `models/claim/claim-participants.model.ts` (`describeClaimUser`); `models/claim/claim-timeline-entry.model.ts`.
+- `models/common/load-state.model.ts` gained a `toLoadState()` operator; the caseload page now uses it instead of its private copy (same behaviour; its tests pass unchanged).
+- Route `claims/:claimId` (lazy) and a route test. The caseload itself was not changed apart from that operator.
+
+**Validation (executed):**
+- `npx ng test --watch=false --browsers=ChromeHeadless`: 77 of 77 passed (19 new: page 7, `formatFileSize` 1, timeline 6, `apiTimestamp` 4, route 1). One new test first failed because it created two router test harnesses in one test; it was split into two tests.
+- `npx tsc --noEmit -p tsconfig.app.json` and `-p tsconfig.spec.json`: no errors.
+- `npx ng build`: first run warned that the page stylesheet was 49 bytes over the 4 kB component budget; duplicated rules were merged and the build then had no warnings. The details page loads as its own 24 kB chunk.
+- Headless Chrome against an AI-started API built from the current source (7197) and the `localhost` demo data, read-only: CLM-2026-0010 at 1440 px (AUD amounts, two payments with one pending, three status changes oldest first, 16:00 UTC shown as 21:30 IST, a repairer-uploaded document as "Other user (e0000000)"); CLM-2026-0003 at about 500 px (single column, EUR); an unknown ID showed "Claim not found". The first screenshot showed an empty cell in the six-figure financial grid; it was changed to a fixed three columns (two on small screens) and re-checked. The AI's processes were stopped afterwards.
+
+**Not changed:** no backend code, no caseload layout.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — Claim details workflow actions (status, assessment, approval)
+
+**Prompt (summary):** add workflow actions to claim details without a generic edit icon on every section: Update Status in the overview (existing status endpoint, backend transitions, no approval or settlement statuses); Edit Assessment with a pencil icon (modal or inline, liability and repairer estimate, validation, API errors); Approve / Partially Approve when eligible, with a confirmation before submitting; claimant, policy and history stay read-only; actions only when the state permits; backend validation is the source of truth; refresh after success; loading, success and error states; tests; README and journal; report missing backend functionality instead of inventing endpoints; no commit.
+
+**Inspection (AI):** read the three request/response contracts and their validators and rules in the backend. The status endpoint accepts UnderReview, PendingInformation and Rejected (matrix: Submitted → UnderReview; UnderReview → PendingInformation or Rejected; PendingInformation → UnderReview), with an optional 500-character reason. Assessment is allowed in UnderReview and PendingInformation; amounts are not negative with at most two decimals, and the liability may not fall below an approved amount. Approval needs UnderReview and a liability above 0; the amount must be above 0 and at most both the liability and the claimed amount; equal to the liability gives Approved, otherwise PartiallyApproved. All three endpoints and their `ClaimService` methods already existed, so **no backend change and no missing endpoint**.
+
+**Decisions (AI):**
+- One shared native-`<dialog>` component for all actions rather than inline forms, so the read-only layout stays as it was.
+- "Approve in full" and "Partially approve" are two buttons with one dialog. Full approval is hidden when the liability exceeds the claimed amount, because the API would reject it.
+- Client-side rules mirror the backend only to choose buttons and give immediate feedback; the API's answer is always shown and final.
+- After a success, the claim is refreshed in place (the refresh skips the loading state) instead of re-rendering the skeleton.
+- A concurrency conflict offers "Reload claim" rather than retrying automatically.
+- Stylesheet budget: the page grew past the 4 kB component budget, so the success message became `app-page-notice` and the payments table became `app-claim-payments-table` (both shared or focused components) instead of raising the budget.
+
+**Changes (AI):**
+- **New:**
+  - `components/shared/action-dialog`, `components/shared/page-notice`
+  - `components/claims/claim-status-action`, `claim-assessment-action`, `claim-approval-action`, `claim-payments-table`
+  - `models/claim/claim-workflow.model.ts`, `fieldErrorsFor` in `models/common/api-error.model.ts`
+  - `src/testing/claim-test-data.ts` (shared test data)
+- **Changed:** claim details page (wiring, refresh in place, notice, hints), global form primitives in `styles.scss` (prefixed `form-` so they cannot clash with component class names).
+
+**Validation (executed):**
+- `ng test`: 103 of 103 passed (26 new: workflow model 4, `fieldErrorsFor` 1, dialog 2, status action 7, assessment action 4, approval action 6, page actions 2). Two problems in the AI's own new tests were fixed:
+  - Availability checks counted the dialog's hidden buttons, so they now look only at the trigger buttons.
+  - The dialog-close test first waited one `setTimeout` for the browser's asynchronous `close` event and failed once in three runs; it now awaits the event itself. Four consecutive runs then passed 103 of 103.
+- `tsc --noEmit` (app and spec): no errors. `ng build`: no warnings after the extractions above.
+- **Real API, end to end:** headless Chrome driven over the DevTools protocol, against an AI-started API on 7197 connected to a throwaway LocalDB copy of the demo data (`ProtectYou_UiVerify`, created from the setup script and dropped afterwards; the user's `ProtectYou` database was not touched).
+  - CLM-2026-0005 (SGD): the negative liability was blocked; 3,000/3,050 was saved and refreshed; partial approval of 2,800 went through the confirmation step and ended PartiallyApproved; then no actions were offered and history showed all five entries.
+  - CLM-2026-0001: Submitted offered only Under review and moved there.
+  - CLM-2026-0006: a status change from another client made the page stale; submitting showed the API's conflict message, and "Reload claim" refreshed it with a warning.
+  - The first two runs failed because of the AI's driver script, not the app: fixed waits on a cold API, then a search for "SGD 3,050.00" with a normal space where the formatter uses a non-breaking space. The screenshots also showed unstyled radio buttons and confirmation list; both were styled and re-checked.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
 ## 6. AI Suggestions Rejected or Modified
 
 ### Microsoft.Data.SqlClient version (modified by the AI before acceptance)

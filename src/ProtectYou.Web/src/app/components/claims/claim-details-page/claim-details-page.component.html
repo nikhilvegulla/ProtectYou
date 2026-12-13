@@ -1,0 +1,250 @@
+<nav class="back" aria-label="Back">
+  <a routerLink="/claims" class="back-link"><span aria-hidden="true">&larr;</span> Back to claims</a>
+</nav>
+
+<p class="visually-hidden" aria-live="polite" aria-atomic="true">{{ announcement() }}</p>
+
+@if (claim(); as claim) {
+  <header class="page-header">
+    <p class="eyebrow">Claim</p>
+    <div class="title-row">
+      <h1>{{ claim.claimNumber }}</h1>
+      <app-claim-status-badge [status]="claim.status" />
+    </div>
+    <p class="page-description">
+      Opened {{ claim.createdOn | apiTimestamp | date: 'd MMM y' }}
+      @if (claim.updatedOn | apiTimestamp; as updatedOn) {
+        · Last updated {{ updatedOn | date: 'd MMM y, HH:mm' }}
+      }
+    </p>
+  </header>
+
+  @if (notice(); as notice) {
+    <app-page-notice [tone]="notice.tone" [text]="notice.text" (dismissed)="dismissNotice()" />
+  }
+
+  @if (currencyCode() === null) {
+    <p class="notice" role="status">
+      The policy's currency is not available, so amounts are shown as plain numbers without a currency.
+    </p>
+  }
+
+  <div class="layout">
+    <div class="column">
+      <section class="panel" aria-labelledby="overview-heading">
+        <div class="section-header">
+          <h2 id="overview-heading">Claim overview</h2>
+          <app-claim-status-action [claim]="claim" (completed)="onActionCompleted($event)" (staleClaim)="onStaleClaim()" />
+        </div>
+        <dl class="facts">
+          <div>
+            <dt>Claim number</dt>
+            <dd>{{ claim.claimNumber }}</dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd><app-claim-status-badge [status]="claim.status" /></dd>
+          </div>
+          <div>
+            <dt>Incident date</dt>
+            <dd>{{ claim.incidentDate | date: 'd MMM y' }}</dd>
+          </div>
+          <div>
+            <dt>Date opened</dt>
+            <dd>{{ claim.createdOn | apiTimestamp | date: 'd MMM y, HH:mm' }}</dd>
+          </div>
+        </dl>
+        <h3 class="subheading">Description</h3>
+        @if (claim.description) {
+          <p class="description">{{ claim.description }}</p>
+        } @else {
+          <p class="muted">No description was given.</p>
+        }
+      </section>
+
+      <section class="panel" aria-labelledby="financial-heading">
+        <div class="section-header">
+          <h2 id="financial-heading">Financial summary</h2>
+          <div class="section-actions">
+            <app-claim-assessment-action
+              [claim]="claim"
+              [currencyCode]="currencyCode()"
+              (completed)="onActionCompleted($event)"
+              (staleClaim)="onStaleClaim()"
+            />
+            <app-claim-approval-action
+              [claim]="claim"
+              [currencyCode]="currencyCode()"
+              (completed)="onActionCompleted($event)"
+              (staleClaim)="onStaleClaim()"
+            />
+          </div>
+        </div>
+        @if (financialHint(); as hint) {
+          <p class="footnote hint">{{ hint }}</p>
+        }
+        <dl class="amounts">
+          <div>
+            <dt>Claimed amount</dt>
+            <dd>{{ claim.claimedAmount | money: currencyCode() }}</dd>
+          </div>
+          <div>
+            <dt>Estimated liability</dt>
+            <dd>{{ claim.estimatedLiability | money: currencyCode() }}</dd>
+          </div>
+          <div>
+            <dt>Repairer estimate</dt>
+            @if (claim.repairerEstimateAmount !== null) {
+              <dd>{{ claim.repairerEstimateAmount | money: currencyCode() }}</dd>
+            } @else {
+              <dd class="muted">Not received</dd>
+            }
+          </div>
+          <div>
+            <dt>Approved amount</dt>
+            @if (claim.approvedAmount !== null) {
+              <dd>{{ claim.approvedAmount | money: currencyCode() }}</dd>
+            } @else {
+              <dd class="muted">Not approved yet</dd>
+            }
+          </div>
+          <div>
+            <dt>Total paid</dt>
+            <dd>{{ claim.paymentSummary.settledAmount | money: currencyCode() }}</dd>
+          </div>
+          <div>
+            <dt>Remaining approved balance</dt>
+            @if (claim.paymentSummary.remainingAmount !== null) {
+              <dd>{{ claim.paymentSummary.remainingAmount | money: currencyCode() }}</dd>
+            } @else {
+              <dd class="muted">No approved amount</dd>
+            }
+          </div>
+        </dl>
+        <p class="footnote">
+          Total paid counts completed payments only.
+          @if (hasPendingPayments()) {
+            Pending payments are listed below but not counted.
+          }
+        </p>
+
+        <h3 class="subheading">Payments</h3>
+        @if (claim.paymentSummary.payments.length > 0) {
+          <app-claim-payments-table
+            [payments]="claim.paymentSummary.payments"
+            [currencyCode]="currencyCode()"
+            [claimNumber]="claim.claimNumber"
+          />
+        } @else {
+          <p class="muted">No payments have been recorded.</p>
+        }
+      </section>
+
+      <section class="panel" aria-labelledby="history-heading">
+        <h2 id="history-heading">Claim history</h2>
+        <app-claim-history-timeline
+          [history]="claim.history"
+          [participants]="participants()"
+          [currencyCode]="currencyCode()"
+        />
+      </section>
+    </div>
+
+    <div class="column">
+      <section class="panel" aria-labelledby="people-heading">
+        <h2 id="people-heading">People and policy</h2>
+
+        <h3 class="subheading">Claimant</h3>
+        @if (claim.claimant; as claimant) {
+          <p class="person">{{ claimant.name }}</p>
+          <p class="contact"><a [href]="'mailto:' + claimant.email">{{ claimant.email }}</a></p>
+        } @else {
+          <p class="muted">Not available</p>
+        }
+
+        <h3 class="subheading">Adjuster</h3>
+        @if (claim.adjuster; as adjuster) {
+          <p class="person">{{ adjuster.name }}</p>
+          <p class="contact"><a [href]="'mailto:' + adjuster.email">{{ adjuster.email }}</a></p>
+        } @else {
+          <p class="muted">Not available</p>
+        }
+
+        <h3 class="subheading">Policy</h3>
+        @if (claim.policy; as policy) {
+          <dl class="facts facts--compact">
+            <div>
+              <dt>Policy number</dt>
+              <dd>{{ policy.policyNumber }}</dd>
+            </div>
+            <div>
+              <dt>Policy</dt>
+              <dd>{{ policy.policyName }}</dd>
+            </div>
+            <div>
+              <dt>Coverage</dt>
+              <dd>{{ policy.coverageAmount | money: policy.currencyCode }}</dd>
+            </div>
+            <div>
+              <dt>Currency</dt>
+              <dd>{{ policy.currencyCode }}</dd>
+            </div>
+            <div>
+              <dt>Policy status</dt>
+              <dd>{{ policyStatusLabel() }}</dd>
+            </div>
+          </dl>
+        } @else {
+          <p class="muted">Not available</p>
+        }
+      </section>
+
+      <section class="panel" aria-labelledby="documents-heading">
+        <h2 id="documents-heading">Documents</h2>
+        @if (documents().length > 0) {
+          <ul class="documents">
+            @for (document of documents(); track document.documentId) {
+              <li>
+                <span class="document-name">{{ document.fileName }}</span>
+                <span class="document-meta">{{ document.typeLabel }} · {{ document.sizeLabel }}</span>
+                <span class="document-meta">
+                  Uploaded {{ document.uploadedOn | apiTimestamp | date: 'd MMM y' }} by {{ document.uploadedBy }}
+                </span>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="muted">No documents are attached to this claim.</p>
+        }
+      </section>
+    </div>
+  </div>
+} @else {
+  @if (loadError(); as error) {
+    <div class="state state--error" role="alert">
+      <h2>{{ error.title }}</h2>
+      @if (error.detail) {
+        <p>{{ error.detail }}</p>
+      }
+      @if (error.traceId) {
+        <p class="reference">Reference: <code>{{ error.traceId }}</code></p>
+      }
+      <button type="button" class="button button--primary" (click)="retry()">Try again</button>
+    </div>
+  } @else if (notFound()) {
+    <div class="state">
+      <h1>Claim not found</h1>
+      <p>There is no claim at this address. It may have been mistyped, or the link may be out of date.</p>
+      <a routerLink="/claims" class="button button--primary">Back to claims</a>
+    </div>
+  } @else {
+    <div class="skeleton" data-testid="claim-loading" aria-hidden="true">
+      <span class="skeleton-line skeleton-line--title"></span>
+      <span class="skeleton-line"></span>
+      <div class="layout">
+        <span class="skeleton-block"></span>
+        <span class="skeleton-block"></span>
+      </div>
+    </div>
+  }
+}

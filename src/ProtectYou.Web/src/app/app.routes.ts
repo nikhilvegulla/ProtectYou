@@ -12,6 +12,14 @@ export const routes: Routes = [
       )
   },
   {
+    path: 'claims/:claimId',
+    title: 'Claim details | ProtectYou Claims Workbench',
+    loadComponent: () =>
+      import('./components/claims/claim-details-page/claim-details-page.component').then(
+        (m) => m.ClaimDetailsPageComponent
+      )
+  },
+  {
     path: '**',
     title: 'Page not found | ProtectYou Claims Workbench',
     loadComponent: () =>

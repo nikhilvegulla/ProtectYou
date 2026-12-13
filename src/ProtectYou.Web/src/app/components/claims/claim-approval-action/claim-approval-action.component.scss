@@ -1,0 +1,20 @@
+.confirm-summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-sm) var(--space-lg);
+  margin: var(--space-md) 0 0;
+  padding: var(--space-md);
+  border: 1px solid #e6eaef;
+  border-radius: var(--radius);
+  background: #f7f9fb;
+
+  dt {
+    color: var(--color-text-muted);
+  }
+
+  dd {
+    margin: 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+}

@@ -1,0 +1,22 @@
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  margin: 0 0 var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid #b7dfc2;
+  border-left: 4px solid var(--color-success);
+  border-radius: var(--radius);
+  background: #eef8f1;
+
+  &[data-tone='warning'] {
+    border-color: #e8d48a;
+    border-left-color: #b58105;
+    background: #fffbea;
+  }
+
+  p {
+    margin: 0;
+  }
+}

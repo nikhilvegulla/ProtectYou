@@ -1,0 +1,95 @@
+@if (available()) {
+  <button type="button" class="button button--secondary button--small" (click)="open()">
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+      <path
+        d="M12.15 1.15a1.5 1.5 0 0 1 2.12 0l.58.58a1.5 1.5 0 0 1 0 2.12L5.2 13.5l-3.7.98.98-3.7 9.67-9.63ZM11.4 3.3 3.36 11.3l-.38 1.42 1.42-.38 8.04-8.04-1.04-1.04Z"
+      />
+    </svg>
+    Edit assessment
+  </button>
+}
+
+<app-action-dialog heading="Edit financial assessment" [busy]="submitting()">
+  <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+    <p class="form-hint">
+      Amounts are in {{ currencyCode() ?? 'the policy currency' }}.
+      @if (claim().approvedAmount !== null) {
+        The estimated liability cannot go below the approved amount of
+        {{ claim().approvedAmount | money: currencyCode() }}.
+      }
+    </p>
+
+    @if (error(); as error) {
+      <div class="form-alert" role="alert">
+        <p><strong>{{ error.title }}</strong></p>
+        @if (error.detail) {
+          <p>{{ error.detail }}</p>
+        }
+        @if (isConflict()) {
+          <button type="button" class="button button--secondary button--small" (click)="reload()">Reload claim</button>
+        }
+      </div>
+    }
+
+    <div class="form-field">
+      <label for="assessment-liability">Estimated liability</label>
+      <input
+        id="assessment-liability"
+        type="number"
+        inputmode="decimal"
+        min="0"
+        step="0.01"
+        formControlName="estimatedLiability"
+        aria-describedby="assessment-liability-errors"
+        [attr.aria-invalid]="showErrors(form.controls.estimatedLiability) || fieldErrors('estimatedLiability').length > 0"
+      />
+      <div id="assessment-liability-errors">
+        @if (showErrors(form.controls.estimatedLiability)) {
+          @if (form.controls.estimatedLiability.hasError('required')) {
+            <p class="form-error">Enter the estimated liability.</p>
+          } @else if (form.controls.estimatedLiability.hasError('min')) {
+            <p class="form-error">The estimated liability cannot be negative.</p>
+          } @else if (form.controls.estimatedLiability.hasError('decimals')) {
+            <p class="form-error">Use at most two decimal places.</p>
+          }
+        }
+        @for (message of fieldErrors('estimatedLiability'); track message) {
+          <p class="form-error">{{ message }}</p>
+        }
+      </div>
+    </div>
+
+    <div class="form-field">
+      <label for="assessment-repairer">Repairer estimate <span class="form-hint">(optional)</span></label>
+      <input
+        id="assessment-repairer"
+        type="number"
+        inputmode="decimal"
+        min="0"
+        step="0.01"
+        formControlName="repairerEstimateAmount"
+        aria-describedby="assessment-repairer-errors"
+        [attr.aria-invalid]="showErrors(form.controls.repairerEstimateAmount) || fieldErrors('repairerEstimateAmount').length > 0"
+      />
+      <div id="assessment-repairer-errors">
+        @if (showErrors(form.controls.repairerEstimateAmount)) {
+          @if (form.controls.repairerEstimateAmount.hasError('min')) {
+            <p class="form-error">The repairer estimate cannot be negative.</p>
+          } @else if (form.controls.repairerEstimateAmount.hasError('decimals')) {
+            <p class="form-error">Use at most two decimal places.</p>
+          }
+        }
+        @for (message of fieldErrors('repairerEstimateAmount'); track message) {
+          <p class="form-error">{{ message }}</p>
+        }
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button type="button" class="button button--secondary" [disabled]="submitting()" (click)="close()">Cancel</button>
+      <button type="submit" class="button button--primary" [disabled]="submitting()" [attr.aria-busy]="submitting()">
+        {{ submitting() ? 'Saving…' : 'Save assessment' }}
+      </button>
+    </div>
+  </form>
+</app-action-dialog>

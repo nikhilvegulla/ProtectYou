@@ -1,0 +1,109 @@
+@if (eligible()) {
+  @if (canApproveInFull()) {
+    <button type="button" class="button button--primary button--small" (click)="open('full')">Approve in full</button>
+  }
+  <button type="button" class="button button--secondary button--small" (click)="open('partial')">
+    Partially approve
+  </button>
+}
+
+<app-action-dialog [heading]="heading()" [busy]="submitting()">
+  @if (error(); as error) {
+    <div class="form-alert" role="alert">
+      <p><strong>{{ error.title }}</strong></p>
+      @if (error.detail) {
+        <p>{{ error.detail }}</p>
+      }
+      @if (isConflict()) {
+        <button type="button" class="button button--secondary button--small" (click)="reload()">Reload claim</button>
+      }
+    </div>
+  }
+
+  @if (step() === 'edit') {
+    <form [formGroup]="form" (ngSubmit)="review()" novalidate>
+      <p class="form-hint">
+        Estimated liability {{ claim().estimatedLiability | money: currencyCode() }} · claimed
+        {{ claim().claimedAmount | money: currencyCode() }}.
+        @if (mode() === 'partial') {
+          Enter an amount below the estimated liability (at most {{ maxAmount() | money: currencyCode() }}).
+        }
+      </p>
+
+      @if (mode() === 'partial') {
+        <div class="form-field">
+          <label for="approval-amount">Approved amount</label>
+          <input
+            id="approval-amount"
+            type="number"
+            inputmode="decimal"
+            min="0.01"
+            step="0.01"
+            formControlName="approvedAmount"
+            aria-describedby="approval-amount-errors"
+            [attr.aria-invalid]="showErrors(form.controls.approvedAmount) || fieldErrors('approvedAmount').length > 0"
+          />
+          <div id="approval-amount-errors">
+            @if (showErrors(form.controls.approvedAmount)) {
+              @if (form.controls.approvedAmount.hasError('required')) {
+                <p class="form-error">Enter the amount to approve.</p>
+              } @else if (form.controls.approvedAmount.hasError('notPositive')) {
+                <p class="form-error">The approved amount must be greater than zero.</p>
+              } @else if (form.controls.approvedAmount.hasError('aboveClaimed')) {
+                <p class="form-error">The approved amount cannot exceed the claimed amount.</p>
+              } @else if (form.controls.approvedAmount.hasError('notPartial')) {
+                <p class="form-error">A partial approval must be below the estimated liability. Use "Approve in full" for the full amount.</p>
+              } @else if (form.controls.approvedAmount.hasError('decimals')) {
+                <p class="form-error">Use at most two decimal places.</p>
+              }
+            }
+            @for (message of fieldErrors('approvedAmount'); track message) {
+              <p class="form-error">{{ message }}</p>
+            }
+          </div>
+        </div>
+      }
+
+      <div class="form-field">
+        <label for="approval-reason">Reason <span class="form-hint">(optional)</span></label>
+        <textarea id="approval-reason" rows="3" formControlName="reason" [attr.maxlength]="reasonMaxLength"></textarea>
+        @for (message of fieldErrors('reason'); track message) {
+          <p class="form-error">{{ message }}</p>
+        }
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="button button--secondary" (click)="close()">Cancel</button>
+        <button type="submit" class="button button--primary">Review approval</button>
+      </div>
+    </form>
+  } @else {
+    @if (summary(); as summary) {
+      <p>Check the approval before you confirm it. It cannot be undone from the workbench.</p>
+      <dl class="confirm-summary" data-testid="approval-summary">
+        <dt>Approved amount</dt>
+        <dd>{{ summary.amount | money: currencyCode() }}</dd>
+        <dt>Estimated liability</dt>
+        <dd>{{ claim().estimatedLiability | money: currencyCode() }}</dd>
+        <dt>New status</dt>
+        <dd><app-claim-status-badge [status]="summary.outcome" /></dd>
+        @if (form.controls.reason.value.trim()) {
+          <dt>Reason</dt>
+          <dd>{{ form.controls.reason.value.trim() }}</dd>
+        }
+      </dl>
+      <div class="form-actions">
+        <button type="button" class="button button--secondary" [disabled]="submitting()" (click)="back()">Back</button>
+        <button
+          type="button"
+          class="button button--primary"
+          [disabled]="submitting()"
+          [attr.aria-busy]="submitting()"
+          (click)="confirm()"
+        >
+          {{ submitting() ? 'Approving…' : 'Confirm approval' }}
+        </button>
+      </div>
+    }
+  }
+</app-action-dialog>

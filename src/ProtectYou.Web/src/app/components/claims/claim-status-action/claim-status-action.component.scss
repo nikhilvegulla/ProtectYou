@@ -1,0 +1,25 @@
+fieldset.form-field {
+  margin: var(--space-md) 0;
+  padding: 0;
+  border: 0;
+
+  legend {
+    margin-bottom: var(--space-xs);
+    padding: 0;
+  }
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font-weight: 400;
+  cursor: pointer;
+
+  input[type='radio'] {
+    min-height: 0;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin: 0;
+  }
+}

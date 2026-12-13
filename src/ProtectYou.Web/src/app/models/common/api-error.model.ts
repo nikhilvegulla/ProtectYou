@@ -50,3 +50,22 @@ export function toApiError(value: unknown): ApiError {
     isNetworkError: false
   };
 }
+
+/**
+ * Validation messages the API sent for one request field. Keys are matched case-insensitively and also as the
+ * last segment of a JSON path (`$.estimatedLiability`), because model binding and the services name fields differently.
+ */
+export function fieldErrorsFor(error: ApiError | null, field: string): readonly string[] {
+  if (error === null) {
+    return [];
+  }
+
+  const wanted = field.toLowerCase();
+
+  return Object.entries(error.fieldErrors)
+    .filter(([key]) => {
+      const name = key.toLowerCase();
+      return name === wanted || name.endsWith(`.${wanted}`);
+    })
+    .flatMap(([, messages]) => messages);
+}

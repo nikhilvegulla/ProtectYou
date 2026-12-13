@@ -1,0 +1,56 @@
+@if (entries().length > 0) {
+  <p class="timeline-note">Oldest first. Times are shown in your time zone.</p>
+  <ol class="timeline">
+    @for (entry of entries(); track entry.id) {
+      <li class="timeline-item">
+        <span class="timeline-marker" aria-hidden="true"></span>
+        <div class="timeline-body">
+          <div class="timeline-heading">
+            <h3>{{ entry.title }}</h3>
+            @if (entry.at; as at) {
+              <time [attr.datetime]="at.toISOString()">{{ at | date: 'd MMM y, HH:mm' }}</time>
+            } @else {
+              <span class="muted">Time not recorded</span>
+            }
+          </div>
+
+          <p class="timeline-change">
+            @switch (entry.kind) {
+              @case ('status') {
+                @if (entry.fromStatus !== null) {
+                  <app-claim-status-badge [status]="entry.fromStatus" />
+                  <span class="arrow" aria-hidden="true">&rarr;</span>
+                  <span class="visually-hidden">to</span>
+                }
+                @if (entry.toStatus !== null) {
+                  <app-claim-status-badge [status]="entry.toStatus" />
+                }
+              }
+              @case ('amount') {
+                <span>{{ entry.fromAmount === null ? 'Not set' : (entry.fromAmount | money: currencyCode()) }}</span>
+                <span class="arrow" aria-hidden="true">&rarr;</span>
+                <span class="visually-hidden">to</span>
+                <strong>{{ entry.toAmount === null ? 'Not set' : (entry.toAmount | money: currencyCode()) }}</strong>
+              }
+              @default {
+                @if (entry.fromText !== null) {
+                  <span>{{ entry.fromText }}</span>
+                  <span class="arrow" aria-hidden="true">&rarr;</span>
+                  <span class="visually-hidden">to</span>
+                }
+                <strong>{{ entry.toText ?? 'Not set' }}</strong>
+              }
+            }
+          </p>
+
+          @if (entry.reason) {
+            <p class="timeline-reason">{{ entry.reason }}</p>
+          }
+          <p class="timeline-actor">By {{ entry.actor }}</p>
+        </div>
+      </li>
+    }
+  </ol>
+} @else {
+  <p class="empty">No history has been recorded for this claim yet.</p>
+}

@@ -4,7 +4,7 @@ A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-f
 
 **Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
-> **Status: backend Milestone 3 complete; frontend caseload in place.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change) and history, with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, typed API services, error interceptor and the first feature, the **claims caseload** (overview counts, filters, server-side paginated table); claim details and the workflow screens are not built yet. Documents, repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+> **Status: backend Milestone 3 complete; frontend caseload, claim details and claim workflow actions in place.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change) and history, with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, typed API services, error interceptor the **claims caseload** (overview counts, filters, server-side paginated table) and a **claim details** page with the status change, financial assessment and approval actions; payment screens are not built yet. Documents, repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
 ---
 
@@ -209,6 +209,50 @@ Design decisions:
 - **Stage mapping.** Awaiting settlement includes PartiallySettled as well as Approved and PartiallyApproved, because a partly paid claim still has an approved amount outstanding and would otherwise belong to no stage.
 - **Counts from one aggregate request.** The first version had no aggregate endpoint and made eight parallel single-row list requests (one per status) whenever the claim-number or date filters changed. `GET /api/v1/claims/status-counts` replaced them with one `GROUP BY` query, so a page load is two API requests: the list and the counts. Counts are re-fetched only when the claim-number or date filters change, not on paging or a stage selection. No exposure totals are shown, because summing amounts would need a further endpoint.
 - **State:** signals for what the template reads, RxJS (`switchMap`, `combineLatest`, `distinctUntilChanged`) for loading, so a newer query cancels an older request. No state library.
+
+### Claim details (frontend)
+
+`/claims/:claimId` (the caseload's View link) is a read-only page built from one request, `GET /api/v1/claims/{claimId}`, through `ClaimService.getClaimById`. Components: `claim-details-page` (routed) and `claim-history-timeline`.
+
+| Section | Shows |
+|---|---|
+| Header | Back to claims link, claim number, status badge (the caseload's badge component), opened and last-updated times |
+| Claim overview | Claim number, status, incident date, date opened, description |
+| Financial summary | Claimed amount, estimated liability, repairer estimate, approved amount, total paid (`paymentSummary.settledAmount`, completed payments only) and remaining approved balance (`paymentSummary.remainingAmount`), then the payments (reference, status, paid on, amount). A value that does not exist yet is said in words ("Not received", "Not approved yet", "No approved amount") instead of showing 0. |
+| Claim history | A timeline, oldest first: what changed, previous and new value (status badges for status changes, amounts in the claim currency, payment-status names), the reason when one was given, who acted, and when |
+| People and policy | Claimant and adjuster (name, email link); policy number, name, coverage, currency and policy status |
+| Documents | File name, type, size, upload date and uploader. Read-only: there is no upload or download API yet. |
+
+Design decisions:
+- **Money:** every amount uses the `money` pipe with the policy's `currencyCode`, the same authoritative source as the caseload. If the policy is missing, amounts are plain numbers and a notice says so; no currency is assumed.
+- **Timestamps:** the database stores UTC (`SYSUTCDATETIME()`), but the API serializes `DateTime` values without an offset (`"2026-11-24T14:30:00"`), which a browser would read as local time (5½ hours off in India). The new `apiTimestamp` pipe reads offset-less date-times as UTC, so times are shown correctly in the viewer's time zone. Date-only values (`incidentDate`) are not converted.
+- **Names for user IDs:** history entries and documents carry only a user ID. The page names the claim's claimant and adjuster and shows anyone else as "Other user (first 8 characters of the ID)", because the details API returns no other names (see Known Limitations).
+- **History order:** the API returns newest first; the timeline reverses it and sorts by time, keeping the reverse API order for entries with the same timestamp.
+- **States:** a skeleton while loading; "Claim not found" for a `404` and for an ID the API rejects as malformed (`400`), with a link back; any other failure shows the API's title, detail and `traceId` with "Try again". The browser tab title becomes the claim number.
+- **Not shown, because the data does not exist:** claim type (no column or API field) and repairer details (claims have no repairer; partner repairers appear only as document uploaders, by ID). Nothing is invented for them.
+- **Shared code:** loading-state handling moved into one `toLoadState()` operator in `models/common/load-state.model.ts`, used by both pages (no behaviour change in the caseload).
+
+#### Workflow actions on claim details
+
+Actions appear only where the claim's state allows them; every section without an action stays read-only (people and policy, history, documents, payments). There is no generic edit icon.
+
+| Action | Where | Shown when | Endpoint | Behaviour |
+|---|---|---|---|---|
+| Update status | Claim overview | Submitted, UnderReview or PendingInformation | `POST /api/v1/claims/{claimId}/status` | Offers only the manual moves (Submitted → Under review; Under review → Pending information or Rejected; Pending information → Under review) as radio buttons, plus an optional reason (500 characters). Approval and settlement statuses are never offered. |
+| Edit assessment (pencil icon) | Financial summary | UnderReview or PendingInformation | `PUT /api/v1/claims/{claimId}/financial-assessment` | Starts from the current estimated liability and repairer estimate. Client checks: liability required, both not negative, at most two decimal places. Says when an approved amount sets a floor for the liability. |
+| Approve in full | Financial summary | UnderReview, liability above 0, liability not above the claimed amount | `POST /api/v1/claims/{claimId}/approval` | Approves exactly the estimated liability (status Approved). |
+| Partially approve | Financial summary | UnderReview, liability above 0 | same | Amount above 0, below the liability and at most the claimed amount (status PartiallyApproved). |
+
+Both approvals have a confirmation step: the dialog shows the amount, the liability, the resulting status (as a badge) and the reason, and nothing is sent until "Confirm approval".
+
+How the actions work:
+- **Eligibility mirrors the backend** in `models/claim/claim-workflow.model.ts` (`ClaimStatusTransitions`, `ClaimFinancialRules`). It only decides which buttons to show; the API validates every request and its answer is final. Client-side checks exist to give immediate feedback, never to replace the server's rules.
+- **Dialogs** use one shared `app-action-dialog` built on the native `<dialog>` element (focus is trapped, Escape closes, focus returns to the button), and cannot be closed while a request is in flight. Submit buttons show "Saving…" and are disabled meanwhile.
+- **Errors:** `400` validation messages appear under the matching field (`fieldErrorsFor` matches keys case-insensitively, including `$.field` paths); `409` business errors (`InvalidStatusTransition`, `AssessmentNotAllowed`, `FinancialAssessmentRequired`, `ApprovalAmountExceedsLimit`) appear in the dialog with the API's title and detail, and the dialog stays open. A `ConcurrencyConflict` adds "Reload claim", which closes the dialog, reloads the claim and says why.
+- **Concurrency:** every request sends the claim's `rowVersion` from the loaded details.
+- **After a success** the dialog closes, a dismissible message confirms the result ("Status changed to Pending information.", "Financial assessment saved.", "Claim partially approved.") and the claim is reloaded in place, without the loading skeleton, so the new status, figures, available actions and history entries appear.
+- When no financial action is possible for a reason the adjuster can act on, the section says so (for example "Move the claim to Under review to assess or approve it.").
+- **Not built:** recording payments and changing payment status (the API supports them), documents and repairer communication (no API).
 
 ### Frontend engineering standards
 
@@ -1001,7 +1045,10 @@ npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 - The API has no CORS policy. The Angular frontend reaches it through the Angular dev-server proxy in development (verified on 2026-12-13 with read-only `GET` calls through the proxy); serving the frontend from a different origin would need a CORS policy in the API. The production environment assumes the API is served on the same origin as the app.
 - An API process built before the list change returns no `claimantName`, `adjusterName`, `policyNumber` or `currencyCode`; the caseload then shows dashes, amounts without a currency and a notice, instead of guessing. **Rebuild and restart the API after pulling backend changes** (in Visual Studio: stop, then start, which rebuilds `bin\Debug`; or `dotnet run --project src/ProtectYou.API --launch-profile https`). Builds with `--artifacts-path` do not update `bin\Debug`.
 - `Policy.CurrencyCode` has no `CHECK` constraint, so the database accepts any three characters. Not changed (no schema change was requested); proposed: `CONSTRAINT CK_Policy_CurrencyCode CHECK (CurrencyCode LIKE '[A-Z][A-Z][A-Z]' COLLATE Latin1_General_BIN)` in a new numbered script plus the setup script. The frontend already treats a malformed code as missing.
-- The caseload's View link goes to `/claims/{claimId}`, which has no page yet, so it shows "Page not found" until claim details is built.
+- Claims have no claim type (motor, property) in the schema or API, so neither the caseload nor claim details shows one. Adding it would need a column, a script and API fields.
+- Claims are not linked to a repairer, and the details API returns only user IDs for history actors and document uploaders. Claim details therefore names the claimant and adjuster but shows anyone else, including partner repairers, as "Other user (ID)". Returning names for these IDs from the details query would fix it.
+- The API serializes UTC timestamps without an offset. The frontend reads them as UTC (`apiTimestamp` pipe) on claim details; the caseload's "Opened" date still uses the plain date pipe, so near midnight it can show the neighbouring day. Serializing with a `Z` in the API would remove the need for the pipe.
+- "Back to claims" returns to the plain caseload, not to the filters and page the adjuster came from (the browser's Back button does keep them).
 - The caseload has no adjuster filter (deliberately deferred; see Claims caseload). Every caller sees every claim.
 - The caseload's counts and list are two separate requests (each its own query), so a claim changed between them can make them disagree briefly.
 - Caseload sorting is fixed (newest first) because the API does not accept a sort parameter.

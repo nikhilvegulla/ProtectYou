@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, Signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Params, Router } from '@angular/router';
-import { catchError, combineLatest, distinctUntilChanged, map, Observable, of, startWith, Subject, switchMap } from 'rxjs';
+import { combineLatest, distinctUntilChanged, map, Observable, startWith, Subject, switchMap } from 'rxjs';
 
 import {
   CASELOAD_PAGE_SIZES,
@@ -15,8 +15,7 @@ import {
 import { ClaimListItemDto } from '../../../models/claim/claim-list-item.dto';
 import { ClaimStatusCounts } from '../../../models/claim/claim-status-counts.model';
 import { ClaimStatus, isClaimStatus } from '../../../models/claim/claim-status.enum';
-import { toApiError } from '../../../models/common/api-error.model';
-import { LoadState, LOADING } from '../../../models/common/load-state.model';
+import { LoadState, LOADING, toLoadState } from '../../../models/common/load-state.model';
 import { PagedResultDto } from '../../../models/common/paged-result.dto';
 import { ClaimService } from '../../../services/claim.service';
 import {
@@ -146,11 +145,7 @@ export class ClaimCaseloadPageComponent {
   }
 
   private load<TData>(request: Observable<TData>): Observable<LoadState<TData>> {
-    return request.pipe(
-      map((data): LoadState<TData> => ({ status: 'loaded', data })),
-      catchError((error: unknown) => of<LoadState<TData>>({ status: 'error', error: toApiError(error) })),
-      startWith(LOADING)
-    );
+    return request.pipe(toLoadState());
   }
 
   /** Typing in the filters replaces the history entry; paging and explicit actions add one. */
