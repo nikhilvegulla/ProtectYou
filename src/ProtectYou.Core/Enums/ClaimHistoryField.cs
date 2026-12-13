@@ -8,5 +8,8 @@ public enum ClaimHistoryField : short
     EstimatedLiability = 3,
     ApprovedAmount = 4,
     RepairerEstimateAmount = 5,
-    Description = 6
+    Description = 6,
+
+    /// <summary>A payment's status (Pending to Completed or Failed); the payment is named in the entry's reason.</summary>
+    PaymentStatus = 7
 }
