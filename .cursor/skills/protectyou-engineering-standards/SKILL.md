@@ -266,93 +266,165 @@ Do not confuse approval status with payment settlement status.
 
 ---
 
-## 7. Frontend Standards — Angular 19
+## 7. Angular Frontend Engineering Standards
 
-### Angular architecture
+These standards apply to the Angular frontend (`src/ProtectYou.Web/`). They replace the earlier feature-first folder suggestion (`core/`, `shared/`, `features/`); all other earlier frontend guidance is kept below. The backend standards in sections 3–6 are unchanged and remain authoritative: **the frontend never enforces business rules on its own** (see 7.12).
 
-- Prefer standalone components.
-- Organize code by business feature rather than creating large generic folders.
-- Keep components focused on presentation and user interaction.
-- Move business operations and reusable logic into services.
-- Use Angular dependency injection.
-- Use lazy loading for feature routes where appropriate.
+**Technology:** Angular 19 · TypeScript strict mode (`"strict": true` plus Angular's `strictTemplates`, `strictInjectionParameters`, `strictInputAccessModifiers`) · standalone components · typed Reactive Forms · RxJS · signals for local UI state · SCSS. No NgRx or other state-management library unless a demonstrated requirement justifies it. No UI component library or other package without a documented reason.
 
-Suggested feature structure:
+### 7.1 Folder structure
+
+Primary folders under `src/app/` (type-first at the top level, grouped by business entity or feature inside):
 
 ```text
 src/app/
-├── core/
-│   ├── services/
-│   ├── interceptors/
-│   └── models/
-├── shared/
-│   ├── components/
-│   ├── pipes/
-│   └── directives/
-├── features/
-│   └── claims/
-│       ├── components/
-│       ├── pages/
-│       ├── services/
-│       └── models/
+├── components/            All components (routed pages and their children)
+│   ├── claims/            claim-list-page/, claim-details-page/, claim-status-form/, ...
+│   ├── payments/
+│   ├── documents/
+│   └── shared/            Components with genuine reuse across features
+├── models/                All interfaces, DTOs, types and enums
+│   ├── claim/             claim-details.dto.ts, claim-status.enum.ts, ...
+│   ├── payment/
+│   ├── document/
+│   ├── user/
+│   └── common/            api-error.model.ts, paged-result.dto.ts, ...
+├── services/              api.service.ts, claim.service.ts, payment.service.ts, ...
+├── pipes/                 claim-status-label.pipe.ts, ...
+├── interceptors/          error.interceptor.ts
+├── guards/                Only when needed (for example an unsaved-changes guard); no auth guards
+├── layouts/               Application shell (header, navigation, main region)
+├── app.component.ts
+├── app.config.ts          provideRouter, provideHttpClient(withInterceptors([...]))
 └── app.routes.ts
+src/environments/          environment.ts, environment.development.ts (ng generate environments)
 ```
 
-### TypeScript
+Rules:
+- Every component lives under `components/`; every model, DTO, interface, type and enum under `models/`; every application service under `services/`; every custom pipe under `pipes/`.
+- One component per folder: `components/claims/claim-list-page/claim-list-page.component.{ts,html,scss,spec.ts}`.
+- Routed components use the `-page` suffix and are lazy-loaded with `loadComponent` in `app.routes.ts`. Child components have no suffix beyond `.component`.
+- `components/shared/` only holds components reused by at least two features; do not move something there in anticipation of reuse.
+- Do not create empty folders or placeholder files to satisfy the structure; create a folder when its first real file is added.
 
-- Enable and respect strict TypeScript checks.
-- Avoid `any`.
-- Use interfaces and types for API contracts.
-- Use enums or union types for fixed business states.
-- Prefer immutable updates where practical.
-- Avoid unnecessary type assertions.
-- Use meaningful variable and function names.
+### 7.2 Models and DTOs
 
-### Components and templates
+- DTOs mirror the backend contract exactly and are named `<backend contract name>Dto`, so each maps one-to-one to a backend class: `ClaimDetailsDto`, `ClaimListItemDto`, `PagedResultDto<T>`, `UpdateClaimStatusRequestDto`, `ClaimStatusUpdateResultDto`, `RecordPaymentRequestDto`, `RecordPaymentResultDto`, `UpdatePaymentStatusRequestDto`, `PaymentStatusUpdateResultDto`.
+- Files: `<name>.dto.ts` for API contracts, `<name>.enum.ts` for enums, `<name>.model.ts` for frontend-only shapes (form values, view models, `ApiError`). Create a model only when it genuinely differs from a DTO; never duplicate a DTO.
+- Declare DTOs as `interface` (or `type` for unions), with `readonly` properties for response DTOs.
+- **Enums are numeric.** The API serializes enums as numbers, so enums declare the backend's explicit values: `export enum ClaimStatus { Submitted = 1, UnderReview = 2, ... }`. Display names come from a pipe, never from `ClaimStatus[value]` in templates.
+- **Dates** are `string` (ISO 8601) in DTOs and are formatted for display with Angular's `DatePipe` or a custom pipe; do not convert them inside services.
+- **Money** is `number` as returned by the API. The frontend never recalculates settled or remaining amounts, limits or statuses; it displays the backend's values with `CurrencyPipe` and the policy's `currencyCode`.
+- **`rowVersion`** is the backend's base64 string. Keep it with the loaded claim and send it back unchanged with every change request; never parse or modify it.
+- Optional backend fields are `T | null` (the API returns `null`), not `T | undefined`.
 
-- Keep templates readable.
-- Avoid complex business calculations inside templates.
-- Avoid excessive nested conditions.
-- Use reusable components when there is genuine reuse.
-- Use Angular template control flow (`@if`, `@for`, `@switch`) where appropriate.
-- Track items in `@for` using stable identifiers.
+### 7.3 API service architecture
 
-### State management and RxJS
+- `services/api.service.ts` declares an `abstract class ApiService` that wraps `HttpClient`:
+  - `protected readonly http = inject(HttpClient);`
+  - `protected readonly baseUrl = environment.apiBaseUrl;` (no hardcoded URLs anywhere else).
+  - Protected, generic, strongly typed methods, for example `protected get<TResponse>(path: string, params?: HttpParams): Observable<TResponse>` and `protected post<TRequest, TResponse>(path: string, body: TRequest, headers?: HttpHeaders): Observable<TResponse>`.
+  - Implement only the HTTP verbs an endpoint actually uses (currently GET, POST and PUT). Add PATCH or DELETE when an endpoint needs it.
+  - No entity-specific logic, no error handling (that is the interceptor's job) and no `any`.
+- One entity service per backend resource, each `@Injectable({ providedIn: 'root' })` and extending `ApiService`: `ClaimService`, `PaymentService`, `DocumentService`, `UserService`. Create each only when its backend endpoints exist (documents and users have no API yet); no placeholder methods.
+- Entity services build paths and query parameters, set headers that belong to the operation (for example `Idempotency-Key`) and return the typed result. They hold no UI state.
+- Components never inject `HttpClient` and never call `ApiService` methods directly; all API calls go through entity services.
 
-- Use RxJS for asynchronous streams and HTTP workflows.
-- Unsubscribe from long-lived subscriptions using appropriate Angular lifecycle patterns.
-- Prefer `switchMap` when newer requests should replace previous requests.
-- Use `forkJoin` when multiple independent requests must complete together.
-- Avoid nested subscriptions.
-- Handle loading, error, empty, and success states.
-- Do not introduce NgRx unless application complexity genuinely justifies it.
+### 7.4 Explicit return types
 
-### Forms
+- Every public method of every service declares an explicit return type. HTTP operations return `Observable<T>` with a concrete DTO type:
 
-- Prefer reactive forms for complex forms.
-- Use typed reactive forms.
-- Keep validation rules explicit.
-- Display useful validation messages.
-- Validate on both frontend and backend.
-- Do not rely on frontend validation for business rule enforcement.
+```typescript
+getClaimById(claimId: string): Observable<ClaimDetailsDto>
 
-### HTTP and API integration
+updateClaimStatus(
+    claimId: string,
+    request: UpdateClaimStatusRequestDto
+): Observable<ClaimStatusUpdateResultDto>
+```
 
-- Keep HTTP calls inside Angular services.
-- Use typed request and response models.
-- Avoid hardcoded API URLs throughout components.
-- Configure API base URLs centrally.
-- Handle API errors consistently.
-- Avoid duplicate API requests where possible.
+- Never `Observable<any>`, `Promise<any>`, `Observable<object>` or untyped `HttpClient` calls. Request and response DTOs are defined in `models/`.
 
-### UI and UX
+### 7.5 Components
 
-- Maintain consistent spacing, typography, and component styling.
-- Reuse common UI patterns.
-- Ensure loading and error states are visible.
-- Provide clear feedback after successful or failed operations.
-- Confirm destructive or irreversible actions.
-- Make the application usable at common desktop resolutions.
+- Standalone components with `changeDetection: ChangeDetectionStrategy.OnPush`.
+- Use `inject()` for dependencies; signal-based `input()`, `output()` and `model()` for component APIs.
+- Components handle presentation and user interaction only. Business logic and API communication belong in services; no business logic in templates (no calculations, no status-transition decisions).
+- Use signals (`signal`, `computed`) for simple local UI state (selected tab, dialog open, loading flag).
+- Use RxJS for asynchronous streams and API orchestration. Prefer the `async` pipe or `toSignal()`; where a subscription is unavoidable, end it with `takeUntilDestroyed()`. Avoid manual `subscribe` calls that are not needed, and never nest subscriptions.
+- Use built-in control flow: `@if`, `@for`, `@switch` (not `*ngIf`, `*ngFor`). Every `@for` uses `track` with a stable identifier (`track claim.claimId`), never `$index` for API data.
+- Every data-driven view handles loading, error, empty and success states explicitly.
+
+### 7.6 Forms
+
+- Use typed Reactive Forms (`FormGroup<{ ... }>`, `NonNullableFormBuilder`). No template-driven forms for business data.
+- Keep validators explicit and mirror the backend's request validation (required fields, non-negative amounts, maximum lengths) for immediate feedback only; the backend remains the authority.
+- Show field errors next to their control, from both frontend validators and the backend's `ValidationProblemDetails` (`errors` keys matched to controls case-insensitively).
+- Disable the submit button while a request is in flight; do not send duplicate submissions.
+- After a successful change, replace the stored `rowVersion` with the one in the response.
+
+### 7.7 RxJS patterns
+
+- `switchMap` when a newer request replaces an older one (filters, search, route parameter changes).
+- `exhaustMap` (or a disabled button) for form submissions, so a double click does not send twice.
+- `forkJoin` for independent requests that must all complete.
+- `catchError` in the component or service that can handle the error meaningfully; rethrow otherwise.
+- Avoid duplicate API requests; share a result with `shareReplay({ bufferSize: 1, refCount: true })` only when several consumers genuinely need the same stream.
+
+### 7.8 Interceptors and HTTP error handling
+
+- Use functional interceptors (`HttpInterceptorFn`) registered with `provideHttpClient(withInterceptors([...]))`. No class-based interceptors.
+- `interceptors/error.interceptor.ts` converts every `HttpErrorResponse` into a typed `ApiError` (`models/common/api-error.model.ts`) and rethrows it:
+  - `status`, `code` (the backend's ProblemDetails `code` extension, preserved exactly, for example `ConcurrencyConflict`, `PaymentLimitExceeded`, `IdempotencyKeyReused`), `title`, `detail`, `fieldErrors` (from `ValidationProblemDetails.errors`), `traceId`, and `retryAfterSeconds` (from the `Retry-After` header on `503`).
+  - Status `0` (network failure, API not running) becomes a dedicated network error.
+  - A response that is not ProblemDetails still produces an `ApiError` with a generic, user-friendly message.
+- The interceptor does **not** show toasts or dialogs automatically and does not swallow errors. Components decide: expected business errors (`400` field errors, `404`, `409` codes) are shown in context; `ConcurrencyConflict` prompts the user to reload the claim; `5xx` and network errors show a generic message with the `traceId`.
+- No authentication or JWT interceptors: authentication is out of scope. The backend's development user needs no header; the Development-only `X-Adjuster-Id` override is not sent by the frontend unless a feature explicitly needs it.
+- **Payments:** `PaymentService.recordPayment` sends an `Idempotency-Key` header. The form generates the key with `crypto.randomUUID()` once per submission and reuses it when retrying the same submission (for example after a timeout or a `503`); a new submission gets a new key.
+
+### 7.9 Configuration and local development
+
+- API base URL comes from `environment.apiBaseUrl` only. In development it is the relative `/api/v1`, served through the Angular dev-server proxy (`proxy.conf.json` forwarding `/api` to the API's `https://localhost:7097`, `secure: false` for the development certificate). The backend has no CORS configuration, so the proxy avoids a backend change.
+- Hosting the frontend on a different origin later requires a CORS policy in the API; document it when that happens.
+
+### 7.10 Naming conventions
+
+- Files and folders: kebab-case with a type suffix (`claim-list-page.component.ts`, `claim.service.ts`, `claim-details.dto.ts`, `claim-status.enum.ts`, `claim-status-label.pipe.ts`, `error.interceptor.ts`).
+- Classes, interfaces, types and enums: PascalCase. Enum members: PascalCase, matching the backend.
+- Variables, properties, methods and functions: camelCase. Observables end in `$` only when the variable holds a stream that is not a signal.
+- Constants: descriptive names (`DEFAULT_PAGE_SIZE`, not `SIZE`); module-level constants in UPPER_SNAKE_CASE.
+- Component selectors: `app-` prefix, kebab-case (`app-claim-list-page`). Pipe names: camelCase (`claimStatusLabel`).
+
+### 7.11 General coding standards
+
+- No `any` unless explicitly justified in a comment; prefer `unknown` and narrow it.
+- Prefer immutable updates (new arrays and objects, `signal.update`) over mutation; avoid unnecessary type assertions (`as`) and non-null assertions (`!`).
+- Keep templates readable: no deeply nested conditions; move a non-trivial condition into a `computed` signal or a pipe.
+- Use meaningful names for variables, functions and files.
+- No hardcoded API URLs, no duplicate DTOs, no direct API calls from components, no business logic in templates.
+- No unnecessary abstractions (no generic repository or facade layers over the entity services).
+- Use reusable shared components only where there is genuine reuse.
+- Keep SCSS component-scoped; global styles only for design tokens, typography and resets in `styles.scss`.
+- Accessibility: semantic HTML (`main`, `nav`, `table`, `button`), a `<label>` for every form control, visible focus, full keyboard navigation, `aria-live` for asynchronous status and error messages, `aria-*` attributes only where semantics are not already provided. Do not convey status by colour alone.
+- UI and UX (kept from the earlier standards): consistent spacing, typography and styling; visible loading and error states; clear feedback after success or failure; confirm irreversible actions (for example rejecting a claim or completing a payment); usable at common desktop resolutions.
+
+### 7.12 Business rules in the frontend
+
+- The backend enforces every business rule (section 6). The frontend may hide or disable actions that the backend would reject, to guide the user, but must still handle the backend's `400`/`409` responses.
+- Offer only the actions the backend accepts: the status endpoint accepts UnderReview, PendingInformation and Rejected; approval statuses come from the approval endpoint and settlement statuses from payments.
+- Never compute settlement, remaining amounts or approval status on the client; display the backend's values.
+
+### 7.13 Frontend testing
+
+Use the Angular CLI defaults (Karma and Jasmine) with `TestBed`; do not add a test framework without a documented reason.
+
+- **Component unit tests:** render with `TestBed`, provide services through stubs or `HttpTestingController`, and assert on the DOM: loading, error, empty and success states; that `@for` lists render API data; that actions call the right service method.
+- **Service tests:** `provideHttpClient()` and `provideHttpClientTesting()`, then `HttpTestingController` to assert the URL (built from `environment.apiBaseUrl`), method, body, query parameters and headers (for example `Idempotency-Key`), and that the typed response is returned. Call `httpTesting.verify()` after each test.
+- **Interceptor tests:** flush ProblemDetails, ValidationProblemDetails, non-ProblemDetails, `503` with `Retry-After`, and status `0` responses, and assert the resulting `ApiError` (code preserved, field errors mapped, no automatic notification).
+- **Form validation tests:** each validator (required, non-negative, maximum length), backend field errors mapped onto controls, and submit disabled while invalid or in flight.
+- **Important user workflow tests:** component-level tests through `HttpTestingController` for list → details, a status change (success and `409 ConcurrencyConflict` reload), and a payment (success, `409 PaymentLimitExceeded`, retry reusing the same idempotency key).
+- Browser end-to-end tests would need a new package (for example Playwright) and are deferred unless explicitly approved.
+- Run `ng build` and `ng test --watch=false` after frontend changes, and report the actual results.
 
 ---
 
@@ -398,6 +470,8 @@ Prioritize:
 - Form validation.
 - Status update interactions.
 - Error and loading states.
+
+Test types, tools and conventions are defined in section 7.13.
 
 ### Validation after changes
 
