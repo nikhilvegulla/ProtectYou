@@ -202,6 +202,7 @@ public sealed class RepositoryTests : IAsyncLifetime
         var repository = new ClaimHistoryRepository(_dbContext, TestMappers.Mapper);
 
         ClaimHistory first = parties.NewStatusHistory(claim.ClaimId, ClaimStatus.Submitted, ClaimStatus.UnderReview);
+        first.Reason = "Initial review started";
         ClaimHistory second = new()
         {
             ClaimId = claim.ClaimId,
@@ -226,12 +227,14 @@ public sealed class RepositoryTests : IAsyncLifetime
             && h.ActionTakenBy == parties.AdjusterId
             && h.OldValue == "Submitted"
             && h.NewValue == "UnderReview"
+            && h.Reason == "Initial review started"
             && h.ActionTakenOn == first.ActionTakenOn);
         Assert.Contains(history, h =>
             h.ClaimHistoryId == second.ClaimHistoryId
             && h.FieldName == ClaimHistoryField.EstimatedLiability
             && h.ActionTakenBy is null
-            && h.OldValue is null);
+            && h.OldValue is null
+            && h.Reason is null);
         Assert.True(history[0].ActionTakenOn <= history[1].ActionTakenOn);
 
         Assert.Empty(await repository.GetByClaimIdAsync(Guid.NewGuid()));
@@ -278,12 +281,14 @@ public sealed class RepositoryTests : IAsyncLifetime
         pending.PaymentStatus = PaymentStatus.Completed;
         pending.PaymentDate = new DateTime(2026, 12, 2, 9, 0, 0, DateTimeKind.Utc);
         pending.PaymentReference = "PAY-002";
-        Assert.True(await repository.UpdateStatusAsync(pending));
+        Assert.True(await repository.UpdateStatusAsync(pending, PaymentStatus.Pending));
+        // Compare-and-set: the stored status is no longer Pending, so a second update changes nothing.
+        Assert.False(await repository.UpdateStatusAsync(pending, PaymentStatus.Pending));
 
         Assert.Equal(800.25m, await repository.GetCompletedAmountByClaimIdAsync(claim.ClaimId));
         Assert.Equal("PAY-002", (await repository.GetByIdAsync(pending.PaymentId))?.PaymentReference);
 
-        Assert.False(await repository.UpdateStatusAsync(new ClaimPayment { PaymentId = Guid.NewGuid() }));
+        Assert.False(await repository.UpdateStatusAsync(new ClaimPayment { PaymentId = Guid.NewGuid() }, PaymentStatus.Pending));
         Assert.Null(await repository.GetByIdAsync(Guid.NewGuid()));
         Assert.Equal(0m, await repository.GetCompletedAmountByClaimIdAsync(Guid.NewGuid()));
     }

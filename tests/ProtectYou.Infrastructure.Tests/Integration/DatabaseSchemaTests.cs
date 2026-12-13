@@ -20,7 +20,7 @@ public sealed class DatabaseSchemaTests
     }
 
     [Fact]
-    public void Scripts_AreTheSixTablesInCreationOrder()
+    public void Scripts_RunInDependencyOrder()
     {
         Assert.Equal(
             [
@@ -29,18 +29,31 @@ public sealed class DatabaseSchemaTests
                 "003_Create_Claim.sql",
                 "004_Create_ClaimHistory.sql",
                 "005_Create_ClaimPayment.sql",
-                "006_Create_Document.sql"
+                "006_Create_Document.sql",
+                "007_Add_ClaimHistory_Reason.sql",
+                "008_Create_ClaimPaymentIdempotency.sql",
+                "009_Add_ClaimHistory_PaymentStatus.sql",
+                "010_Enable_Snapshot_Isolation.sql"
             ],
             SqlServerDatabaseFixture.ScriptPaths.Select(Path.GetFileName));
     }
 
     [Fact]
-    public async Task Database_ContainsExactlyTheSixTables()
+    public async Task Database_ContainsExactlyTheSevenTables()
     {
         IReadOnlyList<string> tables = await _database.QueryAsync<string>(
             "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo') ORDER BY name;");
 
-        Assert.Equal(["Claim", "ClaimHistory", "ClaimPayment", "Document", "Policy", "User"], tables);
+        Assert.Equal(["Claim", "ClaimHistory", "ClaimPayment", "ClaimPaymentIdempotency", "Document", "Policy", "User"], tables);
+    }
+
+    [Fact]
+    public async Task SnapshotIsolation_IsAllowed()
+    {
+        Assert.Equal(
+            "ON",
+            Assert.Single(await _database.QueryAsync<string>(
+                "SELECT snapshot_isolation_state_desc FROM sys.databases WHERE database_id = DB_ID();")));
     }
 
     [Fact]
@@ -61,6 +74,9 @@ public sealed class DatabaseSchemaTests
                 "Claim.UQ_Claim_ClaimNumber(ClaimNumber)",
                 "ClaimHistory.PK_ClaimHistory(ClaimHistoryId)",
                 "ClaimPayment.PK_ClaimPayment(PaymentId)",
+                "ClaimPaymentIdempotency.PK_ClaimPaymentIdempotency(ClaimId)",
+                "ClaimPaymentIdempotency.PK_ClaimPaymentIdempotency(IdempotencyKey)",
+                "ClaimPaymentIdempotency.UQ_ClaimPaymentIdempotency_PaymentId(PaymentId)",
                 "Document.PK_Document(DocumentId)",
                 "Policy.PK_Policy(PolicyId)",
                 "Policy.UQ_Policy_PolicyNumber(PolicyNumber)",
@@ -92,6 +108,8 @@ public sealed class DatabaseSchemaTests
                 "FK_ClaimHistory_ActionTakenBy_User: ClaimHistory.ActionTakenBy -> User.UserId",
                 "FK_ClaimHistory_Claim: ClaimHistory.ClaimId -> Claim.ClaimId",
                 "FK_ClaimPayment_Claim: ClaimPayment.ClaimId -> Claim.ClaimId",
+                "FK_ClaimPaymentIdempotency_Claim: ClaimPaymentIdempotency.ClaimId -> Claim.ClaimId",
+                "FK_ClaimPaymentIdempotency_ClaimPayment: ClaimPaymentIdempotency.PaymentId -> ClaimPayment.PaymentId",
                 "FK_Document_Claim: Document.ClaimId -> Claim.ClaimId",
                 "FK_Document_UploadedBy_User: Document.UploadedBy -> User.UserId",
                 "FK_Policy_User: Policy.UserId -> User.UserId"
@@ -129,6 +147,7 @@ public sealed class DatabaseSchemaTests
                 "CK_User_UserType",
                 "DF_ClaimHistory_ActionTakenOn",
                 "DF_ClaimPayment_CreatedOn",
+                "DF_ClaimPaymentIdempotency_CreatedOn",
                 "DF_Document_UploadedOn"
             ],
             constraints);
@@ -172,7 +191,7 @@ public sealed class DatabaseSchemaTests
             WHERE TABLE_SCHEMA = N'dbo';
             """);
 
-        Assert.Equal(52, columns.Count);
+        Assert.Equal(58, columns.Count);
 
         Assert.All(columns.Where(c => c.DataType == "decimal"), c =>
         {
@@ -194,12 +213,13 @@ public sealed class DatabaseSchemaTests
         Assert.Equal(("char", 3), (Column(columns, "Policy", "CurrencyCode").DataType, Column(columns, "Policy", "CurrencyCode").MaxLength));
         Assert.Equal(-1, Column(columns, "Claim", "Description").MaxLength);
         Assert.Equal("bigint", Column(columns, "Document", "FileSize").DataType);
+        Assert.Equal(("nvarchar", 500), (Column(columns, "ClaimHistory", "Reason").DataType, Column(columns, "ClaimHistory", "Reason").MaxLength));
 
         string[] nullableColumns =
         [
             "User.PhoneNumber", "Claim.Description", "Claim.UpdatedOn", "Claim.ApprovedAmount",
             "Claim.RepairerEstimateAmount", "ClaimHistory.ActionTakenBy", "ClaimHistory.OldValue",
-            "ClaimHistory.NewValue", "ClaimPayment.PaymentDate", "ClaimPayment.PaymentReference"
+            "ClaimHistory.NewValue", "ClaimHistory.Reason", "ClaimPayment.PaymentDate", "ClaimPayment.PaymentReference"
         ];
 
         Assert.Equal(
