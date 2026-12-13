@@ -13,6 +13,16 @@ internal static class ClaimQueries
         WHERE ClaimId = @ClaimId;
         """;
 
+    /// <summary>
+    /// UPDLOCK takes an update lock that is held until the transaction ends (unlike a shared lock); ROWLOCK
+    /// keeps it to the one claim row. Update locks are incompatible with each other, so a second reader waits
+    /// rather than both reading and then deadlocking when they convert to exclusive locks.
+    /// </summary>
+    public const string GetByIdForUpdate = $"""
+        {SelectClaim} WITH (UPDLOCK, ROWLOCK)
+        WHERE ClaimId = @ClaimId;
+        """;
+
     public const string GetByClaimNumber = $"""
         {SelectClaim}
         WHERE ClaimNumber = @ClaimNumber;

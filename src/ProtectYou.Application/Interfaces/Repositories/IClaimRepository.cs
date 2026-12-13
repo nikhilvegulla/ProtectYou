@@ -13,6 +13,15 @@ public interface IClaimRepository
     /// <returns>The claim, or <c>null</c> if it does not exist.</returns>
     Task<Claim?> GetByIdAsync(Guid claimId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Reads the claim and holds an update lock on its row until the current transaction ends, so other
+    /// transactions that lock or change the same claim wait for this one. Used to serialise payments against
+    /// a claim's approved amount.
+    /// </summary>
+    /// <returns>The claim, or <c>null</c> if it does not exist (no lock is then held).</returns>
+    /// <exception cref="InvalidOperationException">No transaction is active.</exception>
+    Task<Claim?> GetByIdForUpdateAsync(Guid claimId, CancellationToken cancellationToken = default);
+
     /// <returns>The claim, or <c>null</c> if no claim has this number.</returns>
     Task<Claim?> GetByClaimNumberAsync(string claimNumber, CancellationToken cancellationToken = default);
 

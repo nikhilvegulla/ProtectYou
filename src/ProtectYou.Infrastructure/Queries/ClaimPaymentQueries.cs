@@ -31,11 +31,26 @@ internal static class ClaimPaymentQueries
         VALUES (@PaymentId, @ClaimId, @Amount, @PaymentStatus, @PaymentDate, @PaymentReference);
         """;
 
+    public const string GetIdempotency = """
+        SELECT ClaimId, IdempotencyKey, PaymentId, ResponseJson, CreatedOn
+        FROM dbo.ClaimPaymentIdempotency
+        WHERE ClaimId = @ClaimId
+          AND IdempotencyKey = @IdempotencyKey;
+        """;
+
+    public const string InsertIdempotency = """
+        INSERT INTO dbo.ClaimPaymentIdempotency (ClaimId, IdempotencyKey, PaymentId, ResponseJson)
+        OUTPUT INSERTED.CreatedOn
+        VALUES (@ClaimId, @IdempotencyKey, @PaymentId, @ResponseJson);
+        """;
+
     public const string UpdateStatus = """
         UPDATE dbo.ClaimPayment
         SET PaymentStatus = @PaymentStatus,
             PaymentDate = @PaymentDate,
             PaymentReference = @PaymentReference
-        WHERE PaymentId = @PaymentId;
+        WHERE PaymentId = @PaymentId
+          AND ClaimId = @ClaimId
+          AND PaymentStatus = @ExpectedStatus;
         """;
 }

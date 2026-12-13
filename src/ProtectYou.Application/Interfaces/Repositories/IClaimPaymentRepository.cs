@@ -23,7 +23,27 @@ public interface IClaimPaymentRepository
     /// </summary>
     Task CreateAsync(ClaimPayment payment, CancellationToken cancellationToken = default);
 
-    /// <summary>Updates the payment's status, payment date and payment reference.</summary>
-    /// <returns><c>false</c> if the payment does not exist.</returns>
-    Task<bool> UpdateStatusAsync(ClaimPayment payment, CancellationToken cancellationToken = default);
+    /// <returns>The record of the payment created with this idempotency key for the claim, or <c>null</c>.</returns>
+    Task<ClaimPaymentIdempotency?> GetIdempotencyAsync(
+        Guid claimId,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stores the idempotency key with the payment it created and the response. The primary key
+    /// (ClaimId, IdempotencyKey) rejects a second record for the same key and claim.
+    /// <see cref="ClaimPaymentIdempotency.CreatedOn"/> (UTC) is set from the database.
+    /// </summary>
+    Task CreateIdempotencyAsync(ClaimPaymentIdempotency record, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Updates the payment's status, payment date and payment reference, only if the payment belongs to
+    /// <see cref="ClaimPayment.ClaimId"/> and its stored status is still <paramref name="expectedStatus"/>
+    /// (compare-and-set, so a status already changed by someone else is never overwritten).
+    /// </summary>
+    /// <returns><c>false</c> if no such payment is in the expected status.</returns>
+    Task<bool> UpdateStatusAsync(
+        ClaimPayment payment,
+        Core.Enums.PaymentStatus expectedStatus,
+        CancellationToken cancellationToken = default);
 }

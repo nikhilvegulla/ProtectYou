@@ -53,9 +53,42 @@ public sealed class ClaimPaymentRepository : IClaimPaymentRepository
             ClaimPaymentQueries.Insert, parameters, cancellationToken);
     }
 
-    public async Task<bool> UpdateStatusAsync(ClaimPayment payment, CancellationToken cancellationToken = default)
+    public async Task<ClaimPaymentIdempotency?> GetIdempotencyAsync(
+        Guid claimId,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default)
     {
-        DbClaimPayment parameters = _mapper.Map<DbClaimPayment>(payment);
+        DbClaimPaymentIdempotency? row = await _dbContext.QuerySingleOrDefaultAsync<DbClaimPaymentIdempotency>(
+            ClaimPaymentQueries.GetIdempotency,
+            new { ClaimId = claimId, IdempotencyKey = idempotencyKey },
+            cancellationToken);
+
+        return row is null ? null : _mapper.Map<ClaimPaymentIdempotency>(row);
+    }
+
+    public async Task CreateIdempotencyAsync(ClaimPaymentIdempotency record, CancellationToken cancellationToken = default)
+    {
+        DbClaimPaymentIdempotency parameters = _mapper.Map<DbClaimPaymentIdempotency>(record);
+        record.CreatedOn = await _dbContext.QuerySingleAsync<DateTime>(
+            ClaimPaymentQueries.InsertIdempotency, parameters, cancellationToken);
+    }
+
+    public async Task<bool> UpdateStatusAsync(
+        ClaimPayment payment,
+        PaymentStatus expectedStatus,
+        CancellationToken cancellationToken = default)
+    {
+        DbClaimPayment row = _mapper.Map<DbClaimPayment>(payment);
+        var parameters = new
+        {
+            row.PaymentId,
+            row.ClaimId,
+            row.PaymentStatus,
+            row.PaymentDate,
+            row.PaymentReference,
+            ExpectedStatus = (short)expectedStatus
+        };
+
         return await _dbContext.ExecuteAsync(ClaimPaymentQueries.UpdateStatus, parameters, cancellationToken) > 0;
     }
 }

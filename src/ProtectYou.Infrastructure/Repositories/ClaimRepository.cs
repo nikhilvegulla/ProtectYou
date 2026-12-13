@@ -34,6 +34,20 @@ public sealed class ClaimRepository : IClaimRepository
         return row is null ? null : _mapper.Map<Claim>(row);
     }
 
+    public async Task<Claim?> GetByIdForUpdateAsync(Guid claimId, CancellationToken cancellationToken = default)
+    {
+        if (!_dbContext.HasActiveTransaction)
+        {
+            // Outside a transaction the lock would be released as soon as the statement completes.
+            throw new InvalidOperationException("GetByIdForUpdateAsync must be called inside a transaction.");
+        }
+
+        DbClaim? row = await _dbContext.QuerySingleOrDefaultAsync<DbClaim>(
+            ClaimQueries.GetByIdForUpdate, new { ClaimId = claimId }, cancellationToken);
+
+        return row is null ? null : _mapper.Map<Claim>(row);
+    }
+
     public async Task<Claim?> GetByClaimNumberAsync(string claimNumber, CancellationToken cancellationToken = default)
     {
         DbClaim? row = await _dbContext.QuerySingleOrDefaultAsync<DbClaim>(
