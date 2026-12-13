@@ -42,6 +42,9 @@ public sealed class DatabaseMappingProfile : Profile
         CreateMap<DbClaimPayment, ClaimPayment>()
             .ForMember(dest => dest.PaymentStatus, opt => opt.MapFrom(src => (PaymentStatus)src.PaymentStatus));
 
+        CreateMap<ClaimPaymentIdempotency, DbClaimPaymentIdempotency>();
+        CreateMap<DbClaimPaymentIdempotency, ClaimPaymentIdempotency>();
+
         CreateMap<Document, DbDocument>();
         CreateMap<DbDocument, Document>();
     }
