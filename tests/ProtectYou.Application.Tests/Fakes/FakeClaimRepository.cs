@@ -23,6 +23,9 @@ internal sealed class FakeClaimRepository : IClaimRepository
     public Task<Claim?> GetByIdAsync(Guid claimId, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 
+    public Task<Claim?> GetByIdForUpdateAsync(Guid claimId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     public Task<Claim?> GetByClaimNumberAsync(string claimNumber, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 

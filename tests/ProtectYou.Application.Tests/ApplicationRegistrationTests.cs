@@ -1,8 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using ProtectYou.Application.Extensions;
-using ProtectYou.Application.Interfaces.Repositories;
 using ProtectYou.Application.Services;
-using ProtectYou.Application.Tests.Fakes;
 using ProtectYou.Application.Validators;
 
 namespace ProtectYou.Application.Tests;
@@ -18,19 +16,36 @@ public sealed class ApplicationRegistrationTests
             ServiceLifetime.Scoped,
             Assert.Single(services, d => d.ServiceType == typeof(IClaimService)).Lifetime);
         Assert.Equal(
+            ServiceLifetime.Scoped,
+            Assert.Single(services, d => d.ServiceType == typeof(IClaimDetailsService)).Lifetime);
+        Assert.Equal(
+            ServiceLifetime.Scoped,
+            Assert.Single(services, d => d.ServiceType == typeof(IClaimStatusService)).Lifetime);
+        Assert.Equal(
             ServiceLifetime.Singleton,
             Assert.Single(services, d => d.ServiceType == typeof(ClaimListQueryValidator)).Lifetime);
+        Assert.Equal(
+            ServiceLifetime.Singleton,
+            Assert.Single(services, d => d.ServiceType == typeof(UpdateClaimStatusRequestValidator)).Lifetime);
+
+        foreach (Type service in new[] { typeof(IClaimFinancialService), typeof(IClaimPaymentService) })
+        {
+            Assert.Equal(ServiceLifetime.Scoped, Assert.Single(services, d => d.ServiceType == service).Lifetime);
+        }
+
+        foreach (Type validator in new[]
+                 {
+                     typeof(UpdateFinancialAssessmentRequestValidator),
+                     typeof(ApproveClaimRequestValidator),
+                     typeof(RecordPaymentRequestValidator),
+                     typeof(UpdatePaymentStatusRequestValidator)
+                 })
+        {
+            Assert.Equal(ServiceLifetime.Singleton, Assert.Single(services, d => d.ServiceType == validator).Lifetime);
+        }
     }
 
-    [Fact]
-    public void AddApplication_ResolvesClaimService_WhenARepositoryIsRegistered()
-    {
-        using ServiceProvider provider = new ServiceCollection()
-            .AddApplication()
-            .AddScoped<IClaimRepository, FakeClaimRepository>()
-            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
-        using IServiceScope scope = provider.CreateScope();
-
-        Assert.IsType<ClaimService>(scope.ServiceProvider.GetRequiredService<IClaimService>());
-    }
+    // Resolving the services with their real dependencies (unit of work, repositories, user context)
+    // is covered by ProtectYou.API.Tests, which host the real API against a LocalDB test database:
+    // every request builds ClaimsController, which depends on all the claim services.
 }
