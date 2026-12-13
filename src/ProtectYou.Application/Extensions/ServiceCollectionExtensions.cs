@@ -7,12 +7,22 @@ namespace ProtectYou.Application.Extensions;
 public static class ServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers application services. Repositories are registered by the Infrastructure layer.
+    /// Registers application services. Repositories and the unit of work are registered by the
+    /// Infrastructure layer; <see cref="Interfaces.IUserContext"/> is registered by the API host.
     /// </summary>
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddSingleton<ClaimListQueryValidator>();
+        services.AddSingleton<UpdateClaimStatusRequestValidator>();
+        services.AddSingleton<UpdateFinancialAssessmentRequestValidator>();
+        services.AddSingleton<ApproveClaimRequestValidator>();
+        services.AddSingleton<RecordPaymentRequestValidator>();
+        services.AddSingleton<UpdatePaymentStatusRequestValidator>();
         services.AddScoped<IClaimService, ClaimService>();
+        services.AddScoped<IClaimDetailsService, ClaimDetailsService>();
+        services.AddScoped<IClaimStatusService, ClaimStatusService>();
+        services.AddScoped<IClaimFinancialService, ClaimFinancialService>();
+        services.AddScoped<IClaimPaymentService, ClaimPaymentService>();
 
         return services;
     }
