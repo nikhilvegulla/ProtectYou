@@ -47,6 +47,9 @@ public sealed class UnitOfWork : IUnitOfWork
     public Task BeginTransactionAsync(CancellationToken cancellationToken = default) =>
         _dbContext.BeginTransactionAsync(cancellationToken);
 
+    public Task BeginTransactionAsync(System.Data.IsolationLevel isolationLevel, CancellationToken cancellationToken = default) =>
+        _dbContext.BeginTransactionAsync(isolationLevel, cancellationToken);
+
     public Task CommitAsync(CancellationToken cancellationToken = default) =>
         _dbContext.CommitTransactionAsync(cancellationToken);
 

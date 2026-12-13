@@ -45,6 +45,14 @@ public interface IUnitOfWork
     /// <exception cref="InvalidOperationException">A transaction is already active.</exception>
     Task BeginTransactionAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Begins a transaction with an explicit isolation level. Writes use the default (READ COMMITTED) with
+    /// explicit locks where needed; <see cref="System.Data.IsolationLevel.Snapshot"/> gives a multi-query read
+    /// one consistent point in time without taking shared locks.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A transaction is already active.</exception>
+    Task BeginTransactionAsync(System.Data.IsolationLevel isolationLevel, CancellationToken cancellationToken = default);
+
     /// <exception cref="InvalidOperationException">No transaction is active.</exception>
     Task CommitAsync(CancellationToken cancellationToken = default);
 

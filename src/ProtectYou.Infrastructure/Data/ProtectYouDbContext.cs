@@ -124,6 +124,24 @@ public sealed class ProtectYouDbContext : IDisposable, IAsyncDisposable
         Transaction = await connection.BeginTransactionAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Begins a transaction with an explicit isolation level, for example <see cref="IsolationLevel.Snapshot"/>
+    /// for a multi-query read that must see one point in time (requires ALLOW_SNAPSHOT_ISOLATION, script 010).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A transaction is already active.</exception>
+    public async Task BeginTransactionAsync(IsolationLevel isolationLevel, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (HasActiveTransaction)
+        {
+            throw new InvalidOperationException("A transaction is already active. Nested transactions are not supported.");
+        }
+
+        DbConnection connection = await GetOpenConnectionAsync(cancellationToken);
+        Transaction = await connection.BeginTransactionAsync(isolationLevel, cancellationToken);
+    }
+
     /// <summary>Commits the active transaction. The transaction is ended even if the commit fails.</summary>
     /// <exception cref="InvalidOperationException">No transaction is active.</exception>
     public async Task CommitTransactionAsync(CancellationToken cancellationToken = default)
