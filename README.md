@@ -4,7 +4,7 @@ A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-f
 
 **Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
-> **Status: Milestone 1 — Claims Listing API in place.** The .NET solution builds. SQL scripts for six tables, Core entities and enums, Dapper repositories and a Unit of Work are implemented and tested against SQL Server (LocalDB), with a `/health` endpoint. The first business endpoint, `GET /api/v1/claims` (filtering, server-side pagination, fixed newest-first sort), is implemented end to end with an Application service and validator, and covered by unit, SQL Server integration and HTTP tests. No other business endpoints, status workflows, financial rules or frontend exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+> **Status: Milestone 2 — Claim details and status transitions in place.** The .NET solution builds. SQL scripts for six tables (plus one additive change), Core entities and enums, Dapper repositories and a Unit of Work are implemented and tested against SQL Server (LocalDB), with a `/health` endpoint. Three business endpoints are implemented end to end and covered by unit, SQL Server integration and HTTP tests: `GET /api/v1/claims` (filtered, paginated list), `GET /api/v1/claims/{claimId}` (full claim details) and `POST /api/v1/claims/{claimId}/status` (validated status transition with audit history and optimistic concurrency). Financial assessment, payments, documents, repairer communication and the frontend do not exist yet. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
 ---
 
@@ -45,13 +45,13 @@ ProtectYou Insurance processes **motor and property claims across six markets**.
 | Layer | Technology | Status |
 |---|---|---|
 | Runtime / target framework | .NET 8 (`net8.0`) | In place |
-| Web API | ASP.NET Core Web API (controllers) | In place: `/health`, `GET /api/v1/claims` |
+| Web API | ASP.NET Core Web API (controllers) | In place: `/health`, `GET /api/v1/claims`, `GET /api/v1/claims/{claimId}`, `POST /api/v1/claims/{claimId}/status` |
 | API documentation | Swashbuckle.AspNetCore 6.6.2 (Swagger / OpenAPI) | In place |
 | Data access | Dapper 2.1.100, AutoMapper 15.1.4 | In place: `ProtectYouDbContext`, database models, six repositories and Unit of Work |
 | SQL Server driver | Microsoft.Data.SqlClient 7.1.2 | In place: connection factory |
 | Configuration / DI / health checks | Microsoft.Extensions.Configuration.Abstractions 8.0.0, DependencyInjection.Abstractions 8.0.2, Diagnostics.HealthChecks.Abstractions 8.0.34 | In place (Infrastructure). Application references only DependencyInjection.Abstractions 8.0.2, for `AddApplication()` |
 | Tests | xUnit 2.5.3, Microsoft.NET.Test.Sdk 17.8.0, Microsoft.AspNetCore.Mvc.Testing 8.0.34 (API tests only) | In place: Application unit tests, Infrastructure unit and SQL Server integration tests, API tests with `WebApplicationFactory` |
-| Database | SQL Server (`localhost` by default, LocalDB in Development) | Schema scripts in `database/` |
+| Database | SQL Server (`localhost`; LocalDB also works via the connection string) | Schema scripts in `database/` |
 | Frontend | Angular 19 | Planned |
 
 ### Why ASP.NET Core
@@ -94,22 +94,41 @@ ProtectYou/
 ├── .cursor/
 │   ├── rules/engineering-standards.mdc
 │   └── skills/protectyou-engineering-standards/SKILL.md
-├── database/                      001_Create_User.sql … 006_Create_Document.sql (run in number order)
+├── database/                      001_Create_User.sql … 006_Create_Document.sql, 007_Add_ClaimHistory_Reason.sql (run in number order)
+│   └── setup/                     ProtectYou_Setup.sql: one-file local setup (database + all tables + demo data)
 ├── docs/
 │   └── AI-WORKING-JOURNAL.md
 ├── src/
 │   ├── ProtectYou.API/
-│   │   ├── Controllers/           ClaimsController (GET /api/v1/claims)
-│   │   ├── Middleware/
-│   │   ├── Extensions/            HealthCheckExtensions.cs
+│   │   ├── Controllers/           ClaimsController (all claim, financial, payment and history endpoints)
+│   │   ├── Identity/              DevelopmentUserContext + DevelopmentUserOptions (configured development user)
+│   │   ├── Middleware/            GlobalExceptionHandler (unhandled exceptions to ProblemDetails)
+│   │   ├── Extensions/            HealthCheckExtensions, IdentityExtensions, ErrorHandlingExtensions
 │   │   └── Program.cs             Composition root; also declares `public partial class Program` for tests
 │   ├── ProtectYou.Application/
-│   │   ├── Interfaces/            IUnitOfWork
+│   │   ├── Interfaces/            IUnitOfWork, IUserContext
 │   │   │   └── Repositories/      IUserRepository, IPolicyRepository, IClaimRepository,
 │   │   │                          IClaimHistoryRepository, IClaimPaymentRepository, IDocumentRepository
-│   │   ├── Services/              IClaimService, ClaimService
-│   │   ├── DTOs/                  ClaimListQuery, ClaimListCriteria, ClaimListItem, PagedResult<T>, ServiceResult<T>
-│   │   ├── Validators/            ClaimListQueryValidator
+│   │   ├── Rules/                 ClaimStatusTransitions (lifecycle matrix, manually settable statuses), ClaimStatusRequirements
+│   │   │                          (amount conditions per status), ClaimSettlement (settled/remaining amounts,
+│   │   │                          settlement status), ClaimFinancialRules (assessable/payable statuses, approval status)
+│   │   ├── Services/              IClaimService/ClaimService (list), IClaimDetailsService/ClaimDetailsService
+│   │   │                          (details, history), IClaimStatusService/ClaimStatusService,
+│   │   │                          IClaimFinancialService/ClaimFinancialService (assessment, approval),
+│   │   │                          IClaimPaymentService/ClaimPaymentService (record, list); internal helpers:
+│   │   │                          ClaimErrors, UnitOfWorkTransactions, ActingAdjuster, ClaimHistoryEntries, ClaimMappings,
+│   │   │                          ClaimStatusInvariant
+│   │   ├── DTOs/                  List: ClaimListQuery, ClaimListCriteria, ClaimListItem, PagedResult<T>
+│   │   │                          Details: ClaimDetails, ClaimUserSummary, ClaimPolicySummary, ClaimPaymentSummary,
+│   │   │                          ClaimPaymentItem, ClaimDocumentItem, ClaimHistoryItem
+│   │   │                          Status: UpdateClaimStatusRequest, ClaimStatusUpdateResult
+│   │   │                          Financial: UpdateFinancialAssessmentRequest, ClaimFinancialAssessmentResult,
+│   │   │                          ApproveClaimRequest, ClaimApprovalResult
+│   │   │                          Payments: RecordPaymentRequest, RecordPaymentResult, ClaimPaymentHistory
+│   │   │                          Results: ServiceResult<T>, ServiceResultStatus, ServiceError, ServiceErrorCodes
+│   │   ├── Validators/            ClaimListQueryValidator, UpdateClaimStatusRequestValidator,
+│   │   │                          UpdateFinancialAssessmentRequestValidator, ApproveClaimRequestValidator,
+│   │   │                          RecordPaymentRequestValidator, ValidationErrorBuilder (shared checks)
 │   │   └── Extensions/            ServiceCollectionExtensions (AddApplication)
 │   ├── ProtectYou.Core/
 │   │   ├── Entities/              User, Policy, Claim, ClaimHistory, ClaimPayment, Document
@@ -126,11 +145,13 @@ ProtectYou/
 │       ├── UnitOfWork/            UnitOfWork
 │       └── Extensions/            ServiceCollectionExtensions (AddInfrastructure)
 └── tests/
-    ├── ProtectYou.Application.Tests/  Validator, ClaimService, PagedResult and AddApplication tests (no database)
+    ├── ProtectYou.Application.Tests/  Rules, validators, services, results and AddApplication tests (no database)
+    │   └── Fakes/                 FakeClaimRepository
     ├── ProtectYou.Infrastructure.Tests/
     │   ├── Fakes/                 In-memory ADO.NET fakes for unit tests
-    │   └── Integration/           SQL Server tests (schema, repositories, Unit of Work, claim search)
-    └── ProtectYou.API.Tests/          WebApplicationFactory tests for GET /api/v1/claims (fake repository, no database)
+    │   └── Integration/           SQL Server tests (schema, repositories, Unit of Work, claim search,
+    │                              claim details and status-change workflow)
+    └── ProtectYou.API.Tests/          WebApplicationFactory tests for the three claim endpoints (fakes, no database)
 ```
 
 The `ProtectYou/` folder at the root holds the original Visual Studio Web API template project. It is no longer part of the solution and can be deleted.
@@ -157,12 +178,12 @@ ProtectYou.API ──────────► ProtectYou.Application ──�
 | Project | Responsibility |
 |---|---|
 | **ProtectYou.API** | ASP.NET Core host: controllers, middleware, API configuration, Swagger/OpenAPI, dependency-injection composition root (`Program.cs`). |
-| **ProtectYou.Application** | Use-case layer: service interfaces and implementations, DTOs, validators, application-level workflows. Defines repository interfaces that Infrastructure implements. |
-| **ProtectYou.Core** | Domain: entities, enums, domain constants and domain-level business rules (e.g. the claim status state machine). Has no project or infrastructure dependencies. |
+| **ProtectYou.Application** | Use-case layer: service interfaces and implementations, DTOs, validators, application-level workflows and the claim business rules (`Rules/`: lifecycle matrix, amount requirements per status, settlement amounts). Defines the repository, unit-of-work and current-user interfaces that Infrastructure and the API implement. |
+| **ProtectYou.Core** | Domain: entities, enums and domain constants. Has no project or infrastructure dependencies. |
 | **ProtectYou.Infrastructure** | SQL Server integration: connection factory, Dapper repository implementations and DI registration for data access. |
-| **ProtectYou.Application.Tests** | xUnit unit tests for `ClaimListQueryValidator`, `ClaimService` (criteria mapping, trimming, validation short-circuit, cancellation-token propagation, `int.MaxValue` page offset), `PagedResult<T>` and `AddApplication()`. Uses a hand-written fake `IClaimRepository`; no mocking library. |
-| **ProtectYou.Infrastructure.Tests** | xUnit tests. Unit tests cover `ProtectYouDbContext`, AutoMapper configuration, the Unit of Work, DI registration and repository SQL parameters (including the claim-search parameters and LIKE escaping) with in-memory fake ADO.NET objects. Integration tests (trait `Category=Integration`) create a throwaway SQL Server database, run the `database/` scripts and test the schema, every repository, Unit of Work transactions and claim search. |
-| **ProtectYou.API.Tests** | xUnit tests that host the real API pipeline with `WebApplicationFactory<Program>`, replacing only `IClaimRepository` with a recording fake. They cover `GET /api/v1/claims` routing, query binding, `200` responses, `400` `ValidationProblemDetails` and cancellation-token flow. No database is used. |
+| **ProtectYou.Application.Tests** | xUnit unit tests for the claim list (`ClaimListQueryValidator`, `ClaimService`, `PagedResult<T>`), the lifecycle matrix (all 11 allowed and all 53 other status pairs), the amount requirements, settlement calculations and settlement status, the assessable, approvable and payable statuses, the approval status, the status, assessment, approval and payment request validators (negative, zero and over-precise amounts), `ServiceResult<T>` and the `AddApplication()` registration lifetimes. Only the pure rules are unit-tested; the services are covered by the SQL Server integration tests in `ProtectYou.Infrastructure.Tests`. One hand-written fake (`FakeClaimRepository`); no mocking library. |
+| **ProtectYou.Infrastructure.Tests** | xUnit tests. Unit tests cover `ProtectYouDbContext`, AutoMapper configuration, the Unit of Work, DI registration and repository SQL parameters (including the claim-search parameters and LIKE escaping) with in-memory fake ADO.NET objects. Integration tests (trait `Category=Integration`) create a throwaway SQL Server database, run the `database/` scripts and test the schema, every repository, Unit of Work transactions, claim search, and the claim services on real SQL Server: details (data scoping, settlement amounts), status change, financial assessment, approval, payments and the payment and history reads (ROWVERSION conflicts, rollback after a failed history insert, the payment limit, and the claim-row lock that serialises concurrent payments). |
+| **ProtectYou.API.Tests** | xUnit tests that host the real API with `WebApplicationFactory<Program>` against a throwaway LocalDB database (the same `SqlServerDatabaseFixture` as the integration tests, linked in), with nothing replaced. They cover the claim list endpoint (routing, binding, filters, paging, the `200` response shape and `400` `ValidationProblemDetails`) and the assessment, approval, payment and history endpoints (one end-to-end flow checking every response shape, plus `400`, `404` and `409` with their error codes) and the status endpoint (financial statuses rejected with `400`, a manual transition returns `200`). Trait `Category=Integration`. The details endpoint has no API-level tests; it is checked manually against LocalDB. |
 
 ### Data access
 
@@ -187,7 +208,7 @@ Repository behaviour worth knowing:
 - AutoMapper is **15.1.4**. Versions before 15.1.4 have high-severity denial-of-service advisories, and 16.x pulls .NET 10 libraries into this .NET 8 solution. 15.x is dual-licensed: without a license key it logs a warning and still maps. No key is stored in the repository. Set `AUTOMAPPER_LICENSE_KEY` if you have one. The `Db` models are `internal`, so the API project cannot reference them.
 - **Exceptions:** database errors (for example a CHECK, foreign key or unique violation) surface as `SqlException`; repositories do not catch them.
 
-Intended usage pattern (no application service uses it yet):
+Usage pattern (`ClaimStatusService` follows it; it also rolls back, rather than commits, when the result is a 404 or 409, and rolls back with `CancellationToken.None` so a cancelled request still cleans up):
 
 ```csharp
 await unitOfWork.BeginTransactionAsync(cancellationToken);
@@ -211,23 +232,36 @@ catch
 
 ## Planned Functional Modules
 
-All modules below are **(Planned)** except claim listing, whose backend API is implemented (see API Documentation). No frontend exists yet.
+All modules below are **(Planned)** except claim listing, claim details, status updates, financial assessment and approval, payment tracking and claim history, whose backend APIs are implemented (see API Documentation). No frontend exists yet.
 
 | Module | Capability |
 |---|---|
 | **Claims dashboard** | Overview of the adjuster's workload |
 | **Claim listing** | Search, filtering and server-side pagination of claims. **Backend implemented:** `GET /api/v1/claims` |
-| **Claim details** | Full view of a single claim |
-| **Claim status updates** | Move a claim through the validated lifecycle below |
-| **Financial assessment and approval** | Record estimated liability and approve amounts |
-| **Payment tracking** | Record payments and derive settled and remaining amounts |
-| **Claim history** | Audit trail of meaningful business changes |
+| **Claim details** | Full view of a single claim. **Backend implemented:** `GET /api/v1/claims/{claimId}` |
+| **Claim status updates** | Move a claim through the validated lifecycle below. **Backend implemented:** `POST /api/v1/claims/{claimId}/status` |
+| **Financial assessment and approval** | Record estimated liability and approve amounts. **Backend implemented:** `PUT /api/v1/claims/{claimId}/financial-assessment`, `POST /api/v1/claims/{claimId}/approval` |
+| **Payment tracking** | Record payments and derive settled and remaining amounts. **Backend implemented:** `POST` and `GET /api/v1/claims/{claimId}/payments` |
+| **Claim history** | Audit trail of meaningful business changes. **Backend implemented:** `GET /api/v1/claims/{claimId}/history` |
 | **Document management (basic)** | Upload and associate documents with a claim |
 | **Repairer communication tracking (basic)** | Record communication with partner repairers, scoped to a claim |
 
 ## Business Rules
 
-These rules are defined in the engineering standards and must be enforced in the backend. Frontend checks are a convenience only. **None are implemented yet.**
+These rules are defined in the engineering standards and must be enforced in the backend. Frontend checks are a convenience only.
+
+**Implementation status:**
+
+| Rule | Status |
+|---|---|
+| Claim lifecycle (transition matrix, terminal statuses) | **Enforced** by `ClaimStatusService` using `Application/Rules/ClaimStatusTransitions`. `POST …/status` accepts only the manual workflow statuses (UnderReview, PendingInformation, Rejected) |
+| Approval status (Approved / PartiallyApproved must match the amounts) | **Set only** by the approval endpoint (`ClaimFinancialRules.GetApprovalStatus`); checked again as an invariant by `ClaimStatusInvariant` before the update (see below) |
+| Settlement status (PartiallySettled / Settled must match completed payments) | **Set only** by the payment endpoint (`ClaimSettlement.GetSettlementStatus`) in the payment's transaction; checked again by `ClaimStatusInvariant` |
+| Settled and remaining amounts | **Calculated** from completed payments only: `ClaimSettlement` (details and payment list) and the completed-payment SQL sum (payment recording) |
+| Audit history | **Enforced** for status, estimated liability, repairer estimate and approved amount changes: claim update and history entries in one transaction |
+| Estimated liability ≥ 0; repairer estimate ≥ 0 | **Validated** (`400`) and a database CHECK constraint |
+| Approved > 0, ≤ estimated liability and ≤ claimed; liability assessed first | **Enforced** by `ClaimFinancialService` (`409`); the upper limits are also database CHECK constraints |
+| Cumulative completed payments ≤ approved; payment, settlement status and history in one transaction | **Enforced** by `ClaimPaymentService`, with the claim row locked for the whole transaction (see `POST …/payments`) |
 
 ### Claim lifecycle
 
@@ -241,6 +275,30 @@ These rules are defined in the engineering standards and must be enforced in the
 | PartiallySettled | Settled |
 | Rejected | None (terminal) |
 | Settled | None (terminal) |
+
+Moving to the same status (for example UnderReview → UnderReview) is not in the matrix and is rejected.
+
+**Who sets which status** (a human decision, so the dedicated workflows cannot be bypassed):
+
+| Status | Set by |
+|---|---|
+| UnderReview, PendingInformation, Rejected | `POST …/status` (manual workflow transitions: Submitted → UnderReview, UnderReview → PendingInformation or Rejected, PendingInformation → UnderReview) |
+| Approved, PartiallyApproved | `POST …/approval` only, derived from the approved amount |
+| PartiallySettled, Settled | `POST …/payments` only, derived from completed payments |
+| Submitted | Only the initial status; never set by an endpoint |
+
+`POST …/status` rejects any other requested status with `400` (keyed `NewStatus`, naming the endpoint to use), even when the stored amounts would support it.
+
+**Status invariants.** The approval and payment workflows derive the status from the amounts, then `ClaimStatusInvariant` checks, before the update, that the move is in the lifecycle matrix and that the amounts satisfy the new status (`ClaimStatusRequirements`):
+
+| Status | Requires |
+|---|---|
+| Approved | `ApprovedAmount` set, above zero and equal to `EstimatedLiability` |
+| PartiallyApproved | `ApprovedAmount` set, above zero and below `EstimatedLiability` |
+| PartiallySettled | Completed payments above zero and below `ApprovedAmount` |
+| Settled | Completed payments equal to `ApprovedAmount` |
+
+A failed invariant is a programming error, not a client error: it throws, the transaction rolls back and the API returns `500`.
 
 ### Financial amounts
 
@@ -262,6 +320,16 @@ Rules:
 5. Completed payments greater than zero but less than the approved amount mean **PartiallySettled**; equal to the approved amount means **Settled**.
 6. Payment recording, settled-amount calculation and the resulting status update happen in one transaction.
 
+### Payment lifecycle
+
+| From | Allowed next |
+|---|---|
+| Pending | Completed, Failed (`POST …/payments/{paymentId}/status`) |
+| Completed | None (terminal) |
+| Failed | None (terminal) |
+
+A payment is recorded as Pending, Completed or Failed. Nothing returns to Pending, and Completed and Failed never change: there is no business requirement yet for reversals or refunds, which would be recorded as new payments or a new status rather than by editing a final one. Completing a Pending payment is when its amount is checked against the approved amount (pending amounts are not limited when recorded), adds it to the settled amount and may move the claim to PartiallySettled or Settled. Failing it changes no amounts.
+
 ### Approval status
 
 - `ApprovedAmount` equal to `EstimatedLiability` gives **Approved**.
@@ -278,7 +346,7 @@ Meaningful business changes are recorded in `ClaimHistory` with the action, prev
 - **Multi-market:** market is a first-class dimension on `Claim` (currency, locale, claim-type availability). Single schema with a `MarketId` discriminator plus row-level filtering; adjusters are scoped to the markets they are licensed for.
 - **No hard deletes:** claims are never deleted; `Rejected` and `Settled` are terminal statuses.
 - **Concurrency:** optimistic concurrency via `rowversion`.
-- **Error handling:** centralized exception handling; no stack traces, SQL or internal details in responses.
+- **Error handling:** implemented, see Error handling under API Documentation.
 
 ## Scope
 
@@ -309,6 +377,44 @@ Other simplifications:
 |---|---|---|---|
 | GET | `/health` | Database connectivity check (runs `SELECT 1;` with Dapper) | `200` when healthy, `503` when unhealthy |
 | GET | `/api/v1/claims` | Paged, filtered claim list, newest first | `200` page, `400` `ValidationProblemDetails` |
+| GET | `/api/v1/claims/{claimId}` | One claim with claimant, adjuster, policy, payment summary, documents and history | `200` details, `400` invalid ID, `404` not found |
+| POST | `/api/v1/claims/{claimId}/status` | Manual workflow status transition (UnderReview, PendingInformation, Rejected), recorded in the claim history | `200` result, `400` invalid request or a status set by another workflow, `404` not found, `409` disallowed transition or concurrency conflict |
+| PUT | `/api/v1/claims/{claimId}/financial-assessment` | Replace estimated liability and repairer estimate (UnderReview, PendingInformation) | `200` assessment, `400`, `404`, `409` status not assessable, liability below approved amount, or concurrency conflict |
+| POST | `/api/v1/claims/{claimId}/approval` | Approve an amount; the status becomes Approved or PartiallyApproved | `200` approval, `400`, `404`, `409` not UnderReview, not assessed, amount above liability or claimed amount, or concurrency conflict |
+| POST | `/api/v1/claims/{claimId}/payments` | Record a payment; completed payments drive PartiallySettled / Settled. Optional `Idempotency-Key` header for safe retries | `201` payment and settlement (also for a replayed retry), `400`, `404`, `409` claim not payable, payment limit exceeded, idempotency key reused, or concurrency conflict |
+| POST | `/api/v1/claims/{claimId}/payments/{paymentId}/status` | Move a Pending payment to Completed or Failed; a completion updates the settlement | `200` payment and settlement, `400` (including a request for Pending), `404` claim or payment not found, `409` payment already final, claim not payable, payment limit exceeded, or concurrency conflict |
+| GET | `/api/v1/claims/{claimId}/payments` | Payments newest first, with approved, settled and remaining amounts | `200`, `400` invalid ID, `404` not found |
+| GET | `/api/v1/claims/{claimId}/history` | Audit history newest first | `200`, `400` invalid ID, `404` not found |
+
+**Error responses.** `400` is an RFC 7807 `ValidationProblemDetails` (`application/problem+json`) with `errors` keyed by field. `404` and `409` are RFC 7807 `ProblemDetails` (`application/problem+json`) with a stable `code` extension so the client can react without parsing text:
+
+| `code` | Status | Meaning | Client action |
+|---|---|---|---|
+| `ClaimNotFound` | 404 | No claim has this ID | — |
+| `InvalidStatusTransition` | 409 | Not in the lifecycle, or the current status is terminal | Show the message; `detail` lists the allowed next statuses |
+| `ConcurrencyConflict` | 409 | The claim changed since the client read it | Reload the claim and retry |
+| `AssessmentNotAllowed` | 409 | The claim is not UnderReview or PendingInformation, or the new liability is below the approved amount | Show the message |
+| `FinancialAssessmentRequired` | 409 | Approval without an estimated liability above zero | Record the assessment first |
+| `ApprovalAmountExceedsLimit` | 409 | The approved amount is above the estimated liability or the claimed amount | Lower the amount, or reassess |
+| `PaymentNotAllowed` | 409 | The claim is not approved yet, is Rejected, or is already Settled | Show the message |
+| `PaymentLimitExceeded` | 409 | A completed payment would take completed payments above the approved amount | `detail` gives the amount still payable |
+| `IdempotencyKeyReused` | 409 | The `Idempotency-Key` already recorded a payment for this claim with a different amount, payment status or reference | Use a new key for a new payment |
+| `PaymentNotFound` | 404 | The claim has no payment with this ID (it does not exist or belongs to another claim) | — |
+| `InvalidPaymentStatusTransition` | 409 | The payment is already Completed or Failed | Reload the payments |
+
+The approval also returns `InvalidStatusTransition` when the claim is not UnderReview.
+
+Amount rules that depend on the stored claim (approval limits, payment limit) are `409`, like the other state conflicts; rules about the request alone (negative, zero, more than two decimals, above the `DECIMAL(18,2)` range) are `400` field errors.
+
+```json
+{
+  "title": "Status transition not allowed.",
+  "status": 409,
+  "detail": "A claim cannot move from Submitted to Settled. Allowed next statuses: UnderReview.",
+  "traceId": "00-…",
+  "code": "InvalidStatusTransition"
+}
+```
 
 `/health` example body:
 
@@ -317,6 +423,22 @@ Other simplifications:
 ```
 
 When the check fails, the description is the fixed text `Database connection failed.`. The exception is not included in the response.
+
+### Error handling
+
+Errors are handled in two layers, and every error response is `application/problem+json` with a `traceId` (the request's `HttpContext.TraceIdentifier`, also in the logs).
+
+1. **Expected outcomes are values, not exceptions.** Validation, not found and business conflicts are returned by the services as `ServiceResult` (Invalid / NotFound / Conflict) and mapped by the controller to `400` / `404` / `409` with the codes above. Nothing is written when one is returned: the transaction is rolled back.
+2. **Everything else is an exception, handled once.** `GlobalExceptionHandler` (an ASP.NET Core `IExceptionHandler`, registered by `AddApiErrorHandling` / `UseApiErrorHandling`, first in the pipeline) catches any unhandled exception. By then the unit of work has already rolled back any open transaction, so nothing was partially saved. It logs the exception (with stack trace) and returns a `ProblemDetails` without the exception message, SQL text or stack trace, in every environment:
+
+| `code` | Status | When | Client action |
+|---|---|---|---|
+| `TransientDatabaseError` | 503, `Retry-After: 1` | Deadlock victim (1205), lock timeout (1222) or command timeout (-2) | Retry; retry a payment with the same `Idempotency-Key` |
+| `DatabaseUnavailable` | 503, `Retry-After: 30` | Cannot connect, open the database or log in (for example 4060, 18456, network errors) | Try again later |
+| `DuplicateRecord` | 409 | A unique or primary key was violated (2627, 2601), for example by a concurrent request that bypassed the normal checks | Reload and check before retrying |
+| `UnexpectedError` | 500 | Anything else, including a broken invariant (`ClaimStatusInvariant`) | Report it with the `traceId` |
+
+SQL Server error numbers are classified in Infrastructure (`DatabaseError.Classify`, which also searches inner exceptions), so the API layer does not depend on them. Logging: `500` at Error and `503`/`409` at Warning, each with the exception and stack trace, the method, path, status and `code`; a client-aborted request at Information. The handler runs before ASP.NET Core's developer exception page, so Development returns the same body as Production (tested in both environments). The `400`, `404` and `409` contracts are unchanged: they are produced by the controller from service results and never reach the handler. A request cancelled by the client is logged at Information and answered with `499` (no body). `UseStatusCodePages` also gives an empty `404` (unknown route) or `405` a problem-details body. Transient errors are **not** retried automatically by the server: a retry inside the server would re-run business checks the client has not seen, so the decision is left to the client, which can retry payments safely with an idempotency key.
 
 ### `GET /api/v1/claims`
 
@@ -357,34 +479,290 @@ Sort order is fixed: `CreatedOn` descending, then `ClaimNumber` descending as a 
 
 How it works: `ClaimsController` only binds the query and translates the service result into `200` or `400`. `ClaimService` validates the query with `ClaimListQueryValidator`, normalises it into `ClaimListCriteria` (the repository never sees the HTTP query DTO) and calls `IClaimRepository.SearchAsync`. The repository runs two parameterized Dapper queries from `ClaimQueries`, `CountClaims` and `SearchClaims`. Both share one `WHERE` fragment in which a `NULL` parameter disables its filter, and both use `OPTION (RECOMPILE)` so each call gets a plan for the filters actually supplied. Parameters are built with `DynamicParameters` and explicit types: `Status` as `SMALLINT`, dates as `DATE`, `Offset` as `BIGINT`. The offset is computed as `((long)pageNumber - 1) * pageSize`, so `pageNumber=2147483647` cannot overflow. The claim-number search is escaped (`\` first, then `%`, `_`, `[`) and matched with `LIKE … ESCAPE '\'`. The page query is skipped when the count is zero. The request's `CancellationToken` is passed through the controller, service, repository and Dapper.
 
+### `GET /api/v1/claims/{claimId}`
+
+`claimId` must be a GUID. A malformed value (`/claims/abc`) is rejected by model binding and the empty GUID by the service; both return `400` with the error keyed `claimId`. The route deliberately has no `:guid` constraint, which would have turned a malformed ID into a `404`.
+
+`200` response (abridged values):
+
+```json
+{
+  "claimId": "6f1c…", "claimNumber": "CLM-0001", "status": 7,
+  "claimedAmount": 1200.00, "estimatedLiability": 1000.00, "approvedAmount": 900.00, "repairerEstimateAmount": 950.00,
+  "incidentDate": "2026-11-03", "description": "Rear-end collision at junction.",
+  "createdOn": "2026-12-01T09:00:00Z", "updatedOn": "2026-12-05T10:12:00Z",
+  "rowVersion": "AAAAAAAAB9E=",
+  "claimant": { "userId": "…", "name": "Priya Claimant", "email": "priya@example.test" },
+  "adjuster": { "userId": "…", "name": "Alex Adjuster", "email": "alex@example.test" },
+  "policy": { "policyId": "…", "policyNumber": "POL-1001", "policyName": "Motor Comprehensive",
+              "coverageAmount": 25000.00, "currencyCode": "GBP", "policyStatus": 1 },
+  "paymentSummary": {
+    "settledAmount": 400.00, "remainingAmount": 500.00,
+    "payments": [
+      { "paymentId": "…", "amount": 400.00, "paymentStatus": 2, "paymentDate": "2026-12-05T00:00:00Z", "paymentReference": "PAY-1" },
+      { "paymentId": "…", "amount": 100.00, "paymentStatus": 1, "paymentDate": null, "paymentReference": "PAY-2" }
+    ]
+  },
+  "documents": [
+    { "documentId": "…", "fileName": "estimate.pdf", "contentType": "application/pdf", "fileSize": 1024,
+      "uploadedBy": "…", "uploadedOn": "2026-12-02T08:00:00Z" }
+  ],
+  "history": [
+    { "claimHistoryId": "…", "fieldName": 1, "oldValue": "UnderReview", "newValue": "PartiallyApproved",
+      "reason": null, "actionTakenBy": "…", "actionTakenOn": "2026-12-04T15:30:00Z" }
+  ]
+}
+```
+
+- `settledAmount` is the sum of **completed** payments only; `remainingAmount` is `approvedAmount - settledAmount`, or `null` when nothing has been approved. `payments` lists every payment, whatever its status, oldest first.
+- `history` is **newest first**. Status entries store the status **names** in `oldValue`/`newValue`.
+- `documents` expose metadata only; the server-side file name and storage path are never returned.
+- `rowVersion` is the concurrency token (base64) to send back with a status change.
+- `claimant`, `adjuster` and `policy` are `null` if the related record cannot be found, instead of failing the whole response. (The foreign keys make this unreachable today; it is defensive.)
+- Enums (`status`, `policyStatus`, `paymentStatus`, `fieldName`) are numbers, as on the list endpoint.
+
+How it works: `ClaimDetailsService` reads the claim through `IUnitOfWork`, then runs a fixed set of single-key queries through the existing repositories: claimant and adjuster (`User` by ID), policy, payments, documents and history, each filtered by the claim's own keys. That is seven queries per request whatever the number of payments, documents or history rows, so there is no N+1. They run one after another on the request's single connection, inside one **SNAPSHOT** transaction.
+
+**Consistency.** Without a transaction, each query saw a different moment: a payment completed between the claim query and the payment query produced a response whose payments included the completion while the claim status did not. The options considered:
+
+| Option | Consistent across the 7 queries? | Cost |
+|---|---|---|
+| READ COMMITTED, separate queries (before) | No | None |
+| One `QueryMultiple` batch under READ COMMITTED | No (fewer round trips only) | None |
+| `READ_COMMITTED_SNAPSHOT` database option | No (per statement only) | Changes every reader's semantics |
+| REPEATABLE READ / SERIALIZABLE transaction | Yes | Shared (and range) locks held for the whole read: payment and claim writers wait, and deadlocks with the payment `UPDLOCK` become possible |
+| Compare the claim `rowVersion` before and after, retry | Yes, only while every child write also updates the claim row | Retry code; breaks silently for a future writer that does not |
+| **SNAPSHOT transaction (chosen)** | **Yes**: every query sees the committed data as of the first read | No shared locks (readers and writers never block each other); SQL Server keeps row versions in tempdb for every write; needs `ALLOW_SNAPSHOT_ISOLATION ON` (script 010) |
+
+The response can be slightly older than the moment it arrives (like any read); the returned `rowVersion` identifies exactly which version of the claim it describes, and a later write with it gets `409` if anything changed. Only this read uses SNAPSHOT: every write keeps READ COMMITTED with its explicit locks, so the payment locking strategy is unchanged. `GET …/payments` and `GET …/history` are not changed: the payment list combines the claim's approved amount, which cannot change once payments exist, with the payments, and the history list reads only the history.
+
+### `POST /api/v1/claims/{claimId}/status`
+
+Moves a claim through the manual review workflow. `newStatus` must be UnderReview, PendingInformation or Rejected; approval statuses are set only by `POST …/approval` and settlement statuses only by `POST …/payments`. There is no field that sets the status directly, and the server decides whether the move is allowed.
+
+Headers: `Content-Type: application/json`. The acting adjuster comes from `IUserContext` (see below); in Development an optional `X-Adjuster-Id: <user ID>` header overrides it.
+
+```json
+{
+  "newStatus": 3,
+  "reason": "Awaiting additional repair documentation",
+  "rowVersion": "AAAAAAAAB9E="
+}
+```
+
+| Field | Rule |
+|---|---|
+| `newStatus` | Required. A `ClaimStatus` number: 2 (UnderReview), 3 (PendingInformation) or 6 (Rejected). A name, an undefined number, or any other status (Submitted, Approved, PartiallyApproved, PartiallySettled, Settled) is a `400`; the message names the endpoint that sets it. |
+| `reason` | Optional, at most 500 characters after trimming; blank is stored as `null`. Saved on the history entry. |
+| `rowVersion` | Required. The claim's `rowVersion` from the details response, unchanged (8 bytes, base64). |
+
+`200` response:
+
+```json
+{ "claimId": "6f1c…", "previousStatus": 2, "status": 3, "updatedOn": "2026-12-13T10:00:00Z", "rowVersion": "AAAAAAAAB9I=" }
+```
+
+Checks, in order (the first failure is returned):
+
+1. Request shape and acting user present, and `newStatus` is a manual workflow status → `400` (`ClaimId`, `NewStatus`, `RowVersion`, `Reason`, `ActingUserId`).
+2. The acting user exists and is an **Adjuster** → otherwise `400` keyed `ActingUserId`. Any adjuster may change any claim, not only the assigned one.
+3. Inside a transaction: the claim exists → otherwise `404`.
+4. The supplied `rowVersion` matches → otherwise `409 ConcurrencyConflict` (checked before the lifecycle, because a stale client chose the new status from a state that no longer exists).
+5. The transition is in the lifecycle → otherwise `409 InvalidStatusTransition`.
+6. `UPDATE … WHERE RowVersion = @RowVersion`. Zero rows means someone changed the claim between the read and the write → `409 ConcurrencyConflict`.
+7. Insert the `ClaimHistory` entry (`FieldName = Status`, old and new status names, reason, acting adjuster) and commit.
+
+Any `404`/`409` rolls the transaction back. An exception (for example a SQL error on the history insert) rolls back the claim update and returns `500`; nothing is partially saved.
+
+**The current user is a development stand-in, not authentication.** Authentication is out of scope for the MVP. The Application layer asks `IUserContext` for the current user's ID; the API's `DevelopmentUserContext` (scoped, one per request) returns the `DevelopmentUser:UserId` value from configuration, so every request acts as that one "logged-in" adjuster and Swagger UI works without extra input. In the Development environment only, an `X-Adjuster-Id` header overrides it, so a demo can act as a second adjuster; outside Development the header is ignored. The user is checked against `dbo.[User]` and must be an adjuster. When authentication is added, only `DevelopmentUserContext` is replaced (by one that reads the authenticated principal). It is deliberately not a static class: a static value would be shared across concurrent requests.
+
+### `PUT /api/v1/claims/{claimId}/financial-assessment`
+
+Replaces the adjuster's assessment of the claim. A `PUT` replaces the whole assessment: an omitted or `null` `repairerEstimateAmount` clears the stored estimate.
+
+```json
+{ "estimatedLiability": 120000, "repairerEstimateAmount": 115000, "rowVersion": "AAAAAAAAB9E=" }
+```
+
+| Field | Rule |
+|---|---|
+| `estimatedLiability` | Required, ≥ 0, at most two decimal places. |
+| `repairerEstimateAmount` | Optional, ≥ 0, at most two decimal places. |
+| `rowVersion` | Required, from the claim. |
+
+Allowed while the claim is **UnderReview** or **PendingInformation** (the review states). A Submitted claim must first be taken into review; once approved, the liability is fixed, because Approved and PartiallyApproved are defined by comparing it with the approved amount. Otherwise `409 AssessmentNotAllowed`. The liability may not drop below an approved amount already on the claim (`409 AssessmentNotAllowed`).
+
+Each changed amount gets its own history entry (`EstimatedLiability`, `RepairerEstimateAmount`; values like `"120000.00"`), written in the same transaction as the update. Re-sending the current values changes and records nothing, and returns the unchanged `rowVersion`.
+
+`200` response:
+
+```json
+{ "claimId": "6f1c…", "status": 2, "claimedAmount": 125000.00, "estimatedLiability": 120000, "repairerEstimateAmount": 115000,
+  "approvedAmount": null, "updatedOn": "2026-12-13T10:00:00Z", "rowVersion": "AAAAAAAAB9I=" }
+```
+
+### `POST /api/v1/claims/{claimId}/approval`
+
+```json
+{ "approvedAmount": 100000, "reason": "Approved based on assessment", "rowVersion": "AAAAAAAAB9I=" }
+```
+
+Checks, in order: request shape (`approvedAmount` required, > 0, two decimals; `reason` ≤ 500) and acting adjuster → `400`; claim exists → `404`; `rowVersion` matches → `409 ConcurrencyConflict`; the claim is **UnderReview** (the only status from which the lifecycle allows Approved and PartiallyApproved) → `409 InvalidStatusTransition`; the claim has been assessed, meaning an estimated liability above zero → `409 FinancialAssessmentRequired`; the amount is not above the estimated liability, then not above the claimed amount → `409 ApprovalAmountExceedsLimit`.
+
+The status is derived, never chosen by the client: **Approved** when the amount equals the estimated liability, **PartiallyApproved** when it is lower. The claim's approved amount and status and two history entries (`ApprovedAmount` and `Status`, both carrying the reason) are written in one transaction.
+
+`200` response:
+
+```json
+{ "claimId": "6f1c…", "previousStatus": 2, "status": 5, "approvedAmount": 100000, "estimatedLiability": 120000,
+  "claimedAmount": 125000.00, "updatedOn": "2026-12-13T10:05:00Z", "rowVersion": "AAAAAAAAB9M=" }
+```
+
+### `POST /api/v1/claims/{claimId}/payments`
+
+```json
+{ "amount": 20000, "paymentReference": "PAY-2026-0004", "paymentStatus": 2, "rowVersion": "AAAAAAAAB9M=" }
+```
+
+| Field | Rule |
+|---|---|
+| `amount` | Required, > 0, at most two decimal places. |
+| `paymentStatus` | Required. `1` Pending, `2` Completed, `3` Failed. |
+| `paymentReference` | Optional, at most 100 characters after trimming. Deliberately **not** unique: references come from external payment systems and may repeat or be missing. Duplicates are prevented by the idempotency key instead. |
+| `Idempotency-Key` header | Optional, 1–100 visible ASCII characters (no spaces), compared exactly (case-sensitive). A new GUID per payment is typical. |
+| `rowVersion` | Required, from the claim. |
+
+Payments are accepted while the claim is **Approved**, **PartiallyApproved** or **PartiallySettled** and has an approved amount above zero. Earlier statuses (nothing approved yet), **Rejected** and **Settled** give `409 PaymentNotAllowed`. Only completed payments count: a completed payment that would take completed payments above the approved amount gives `409 PaymentLimitExceeded`; pending and failed payments are stored but never counted, so they are not limited. A completed payment gets `PaymentDate` = now (UTC); pending and failed ones have none.
+
+After the payment, the claim moves to **PartiallySettled** (completed payments above zero, below the approved amount) or **Settled** (equal to it); with no completed payments the status is unchanged. A status change gets a history entry whose reason names the payment, for example `Completed payment PAY-2026-0004 of 20000.00; settled 20000.00 of 100000.00.` The claim row is updated on every payment, even without a status change, so its `rowVersion` moves on and other clients holding the old one get `409` and reload the new settled amounts.
+
+`201` response:
+
+```json
+{
+  "claimId": "6f1c…",
+  "payment": { "paymentId": "0b7e…", "amount": 20000, "paymentStatus": 2, "paymentDate": "2026-12-13T10:10:00Z",
+               "paymentReference": "PAY-2026-0004", "createdOn": "2026-12-13T10:10:00.1234567" },
+  "previousStatus": 5, "status": 7, "approvedAmount": 100000.00, "settledAmount": 20000.00, "remainingAmount": 80000.00,
+  "updatedOn": "2026-12-13T10:10:00.1234567", "rowVersion": "AAAAAAAAB9Q=", "replayed": false
+}
+```
+
+**Transaction and locking.** The steps run in one transaction, and any failure, `404` or `409` rolls back all of them:
+
+1. Read the claim **with an update lock** (`SELECT … FROM dbo.Claim WITH (UPDLOCK, ROWLOCK)`, `IClaimRepository.GetByIdForUpdateAsync`). The lock is held until commit or rollback.
+2. Check the row version, the status and the approved amount.
+3. Read the completed-payment total (`SUM … WHERE PaymentStatus = Completed`).
+4. Check the cumulative limit.
+5. Insert the payment.
+6. Recalculate the settled and remaining amounts and the settlement status.
+7. Update the claim (`WHERE RowVersion = @RowVersion`).
+8. Insert the history entry if the status changed, then commit.
+
+Why the lock: the row-version check alone happens before the total is read, so two requests could both read the same total and both pass the limit. Update locks conflict with each other (unlike shared locks), so a second payment request for the same claim waits at step 1 until the first finishes, then reads the claim and total as committed. With the original row version it then gets `409 ConcurrencyConflict`; with a fresh one it is checked against the new total. Payment requests for different claims do not block each other (row lock). Under READ COMMITTED SNAPSHOT the same holds: the update-locked read returns the latest committed row, and the total is read by a later statement, after the lock is granted. This relies on every writer of `ClaimPayment` taking the claim lock first; the two payment endpoints (record, and status change) are the only ones.
+
+**Idempotency (safe retries).** A client that times out cannot tell whether the payment was recorded. Without a key, a blind retry with the same body is already rejected (`409 ConcurrencyConflict`, because the first payment changed the claim's `rowVersion`), but the client does not learn the outcome, and a client that reloads the claim and resends creates a second payment. With an `Idempotency-Key` header:
+
+1. The key is looked up inside the payment transaction, **after** the claim-row lock and **before** the row-version check (a retry carries the row version the original request made stale).
+2. Not found: the payment is recorded as usual, and the key, the new `PaymentId` and a JSON snapshot of the `201` response are inserted into `dbo.ClaimPaymentIdempotency` **in the same transaction**, so both are stored or neither is.
+3. Found, and the request has the same amount, payment status and (trimmed) reference: the stored response is returned with `201`, `"replayed": true` and header `Idempotent-Replayed: true`. No payment is recorded and nothing is written. The body is the **original** response: its amounts, status and `rowVersion` are those at the time of the first request (reload the claim for its current state).
+4. Found with a different payload: `409 IdempotencyKeyReused`; nothing is written.
+
+Only successful requests are stored, so a request that failed (`400`, `404`, `409`, `5xx`) can be retried with the same key. Concurrent requests with the same key are serialized by the claim-row lock: the second waits, then finds the first one's key and replays it. The primary key `(ClaimId, IdempotencyKey)` guarantees at database level that a key records at most one payment per claim, even for a writer that bypassed the lock (it would get `409 DuplicateRecord`). Keys are scoped to the claim: the same key on another claim is a different request.
+
+**Why not a unique payment reference:** references come from external systems; they may legitimately repeat (a provider reusing a batch reference) or be absent (pending payments), so a unique constraint would reject valid payments and still not protect requests without one, and it cannot return the original result to a retrying client.
+
+### `POST /api/v1/claims/{claimId}/payments/{paymentId}/status`
+
+Moves a **Pending** payment to **Completed** or **Failed** (see Payment lifecycle).
+
+```json
+{ "paymentStatus": 2, "paymentReference": "BANK-REF-77", "reason": "Bank confirmed transfer", "rowVersion": "AAAAAAAAB9Q=" }
+```
+
+| Field | Rule |
+|---|---|
+| `paymentStatus` | Required: `2` Completed or `3` Failed. `1` Pending (or an undefined number) is a `400`: nothing can return to Pending. |
+| `paymentReference` | Optional, at most 100 characters after trimming. When supplied it replaces the stored reference (for example the bank's reference on completion); when omitted the stored one is kept. |
+| `reason` | Optional, at most 300 characters (the history entry also names the payment, within the 500-character column). |
+| `rowVersion` | Required: the **claim's** row version. Payments are part of the claim, so a change to the claim or any of its payments makes it stale. No row version was added to `ClaimPayment`. |
+
+Checks, in order: request shape (`400`), acting adjuster (`400`), then inside one transaction: lock the claim row (`404 ClaimNotFound`); the payment exists **and belongs to this claim** (`404 PaymentNotFound`); the row version matches (`409 ConcurrencyConflict`); the payment is Pending (`409 InvalidPaymentStatusTransition`); for a completion, the claim is payable with an approved amount (`409 PaymentNotAllowed`) and completed payments plus this amount stay within the approved amount (`409 PaymentLimitExceeded`). Then:
+
+1. Update the payment with `WHERE PaymentId = @PaymentId AND ClaimId = @ClaimId AND PaymentStatus = Pending` (compare-and-set; zero rows is `409`). Completed sets `PaymentDate` to now (UTC).
+2. For a completion, recalculate the settled amount and the settlement status (`ClaimStatusInvariant` checks it).
+3. Update the claim (`WHERE RowVersion = @RowVersion`), even without a status change, so its row version moves on.
+4. Insert a history entry `FieldName = PaymentStatus` (old and new payment status; the reason names the payment, its amount and ID, followed by the request's reason) and, if the claim's status changed, a `Status` entry. Commit.
+
+Concurrency: the claim-row update lock is the same one taken when recording a payment, so completions, failures and new payments for one claim run one at a time and each sees the committed total; the compare-and-set on Pending is a second guard that a final status is never overwritten. Any error rolls back the payment, the claim and the history together.
+
+`200` response:
+
+```json
+{
+  "claimId": "6f1c…",
+  "payment": { "paymentId": "0b7e…", "amount": 500.00, "paymentStatus": 2, "paymentDate": "2026-12-13T11:00:00Z",
+               "paymentReference": "BANK-REF-77", "createdOn": "2026-12-13T10:10:00.1234567" },
+  "previousPaymentStatus": 1, "previousStatus": 4, "status": 7,
+  "approvedAmount": 2000.00, "settledAmount": 500.00, "remainingAmount": 1500.00,
+  "updatedOn": "2026-12-13T11:00:00.1234567", "rowVersion": "AAAAAAAAB9U="
+}
+```
+
+### `GET /api/v1/claims/{claimId}/payments`
+
+`200` response (payments newest first, by when they were recorded):
+
+```json
+{ "claimId": "6f1c…", "approvedAmount": 100000.00, "settledAmount": 20000.00, "remainingAmount": 80000.00,
+  "payments": [ { "paymentId": "0b7e…", "amount": 20000.00, "paymentStatus": 2, "paymentDate": "…", "paymentReference": "PAY-2026-0004", "createdOn": "…" } ] }
+```
+
+`approvedAmount` and `remainingAmount` are `null` before approval. Unknown claim → `404 ClaimNotFound`.
+
+### `GET /api/v1/claims/{claimId}/history`
+
+`200` response: an array, newest first.
+
+```json
+[ { "claimHistoryId": "…", "fieldName": 1, "oldValue": "PartiallyApproved", "newValue": "PartiallySettled",
+    "reason": "Completed payment PAY-2026-0004 of 20000.00; settled 20000.00 of 100000.00.",
+    "actionTakenBy": "ad000000-…", "actionTakenOn": "2026-12-13T10:10:00.1234567" } ]
+```
+
+`fieldName`: `1` Status, `2` AdjusterId, `3` EstimatedLiability, `4` ApprovedAmount, `5` RepairerEstimateAmount, `6` Description. Unknown claim → `404 ClaimNotFound`. The same entries appear in the claim details response.
+
+**Payment item change:** payment items (here and in the claim details) now also carry `createdOn`. This is an added field; nothing was removed or renamed.
+
 ### Planned contract
 
 - REST over JSON, versioned at `/api/v1`.
-- Candidate resources: `/claims`, `/claims/{id}`, `/claims/{id}/status`, `/claims/{id}/documents`. Endpoints for financial assessment, payments, history and repairer communication are still to be defined.
-- Status changes are a **transition command**, not a `PATCH` of a status field; the server validates legality.
-- Server-side pagination, search and filtering on `/claims`.
+- Candidate resources still to build: `/claims/{id}/documents`, repairer communication, and completing a pending payment.
+- Status changes are a **transition command**, not a `PATCH` of a status field; the server validates legality. (Implemented.)
 - DTOs only; database entities are never exposed directly.
-- Status codes: `400` invalid request, `404` not found, `409` business rule or state conflict (e.g. an illegal transition), `500` unexpected error.
-- Application services return `ServiceResult<T>` (a value or validation errors keyed by field) rather than throwing for invalid input; controllers map it to `200`/`400`. `GET /api/v1/claims` already follows this.
-- Errors as RFC 7807 `ProblemDetails`.
+- Status codes: `400` invalid request, `404` not found, `409` business rule or state conflict, `500` unexpected error.
+- Application services return `ServiceResult<T>`: a value, validation errors keyed by field, or a `ServiceError` (code, title, detail) for not found or conflict. They do not throw for expected outcomes. `ClaimsController` maps them to `200`/`400`/`404`/`409`.
 - OpenAPI document served by Swagger UI at `/swagger` in Development.
 
 ## Database Design
 
-Six tables in the `dbo` schema, created by the scripts in `database/` in this order (each depends only on earlier ones). No seed data exists yet.
+Seven tables in the `dbo` schema, created by the scripts in `database/` in this order (each depends only on earlier ones). `007_Add_ClaimHistory_Reason.sql` adds a column, `008_Create_ClaimPaymentIdempotency.sql` adds the idempotency table, and `009_Add_ClaimHistory_PaymentStatus.sql` widens the history field range, and `010_Enable_Snapshot_Isolation.sql` sets `ALLOW_SNAPSHOT_ISOLATION ON` (a database option, not a table) for the claim details read. Demo data is provided separately by `database/setup/ProtectYou_Setup.sql` (see Create the database).
 
 | # | Table | Key columns and relationships | Constraints and indexes |
 |---|---|---|---|
 | 1 | `[User]` | `UserId` PK; `Email` unique; `UserType` (1 Claimant, 2 Adjuster, 3 PartnerRepairer) | `CK_User_UserType` |
 | 2 | `Policy` | `PolicyId` PK; `PolicyNumber` unique; `UserId` → `User`; `StartDate`/`EndDate` (`DATE`); `CoverageAmount`; `CurrencyCode CHAR(3)`; `PolicyStatus` (1 Active, 2 Expired, 3 Cancelled) | `CoverageAmount >= 0`, `EndDate >= StartDate`, status range; `IX_Policy_UserId` |
 | 3 | `Claim` | `ClaimId` PK; `ClaimNumber` unique; `ClaimedBy`, `AdjusterId` → `User`; `PolicyId` → `Policy`; `Status` (1–8, see Claim lifecycle); amounts; `IncidentDate DATE`; `CreatedOn`/`UpdatedOn`; `RowVersion ROWVERSION` | `ClaimedAmount > 0`, `EstimatedLiability >= 0`, `ApprovedAmount`/`RepairerEstimateAmount >= 0` when present, `ApprovedAmount <= EstimatedLiability`, `ApprovedAmount <= ClaimedAmount`, status range; indexes on `PolicyId`, `ClaimedBy`, `AdjusterId`, `Status` |
-| 4 | `ClaimHistory` | `ClaimHistoryId` PK; `ClaimId` → `Claim`; `ActionTakenBy` → `User` (nullable); `FieldName` (1 Status, 2 AdjusterId, 3 EstimatedLiability, 4 ApprovedAmount, 5 RepairerEstimateAmount, 6 Description); `OldValue`/`NewValue`; `ActionTakenOn` defaults to `SYSUTCDATETIME()` | Field range; `IX_ClaimHistory_ClaimId_ActionTakenOn` |
+| 4 | `ClaimHistory` | `ClaimHistoryId` PK; `ClaimId` → `Claim`; `ActionTakenBy` → `User` (nullable); `FieldName` (1 Status, 2 AdjusterId, 3 EstimatedLiability, 4 ApprovedAmount, 5 RepairerEstimateAmount, 6 Description, 7 PaymentStatus (script 009)); `OldValue`/`NewValue`; `Reason NVARCHAR(500) NULL` (added by script 007); `ActionTakenOn` defaults to `SYSUTCDATETIME()` | Field range; `IX_ClaimHistory_ClaimId_ActionTakenOn` |
 | 5 | `ClaimPayment` | `PaymentId` PK; `ClaimId` → `Claim`; `Amount`; `PaymentStatus` (1 Pending, 2 Completed, 3 Failed); `PaymentDate`; `PaymentReference`; `CreatedOn` defaults to `SYSUTCDATETIME()` | `Amount > 0`, status range; `IX_ClaimPayment_ClaimId` including `PaymentStatus` and `Amount` (covers the completed-amount sum) |
 | 6 | `Document` | `DocumentId` PK; `ClaimId` → `Claim`; `UploadedBy` → `User`; file name, stored name, content type, `FileSize BIGINT`, storage path; `UploadedOn` defaults to `SYSUTCDATETIME()` | `FileSize >= 0`; `IX_Document_ClaimId` |
+| 7 | `ClaimPaymentIdempotency` (script 008) | PK `(ClaimId, IdempotencyKey)`; `ClaimId` → `Claim`; `PaymentId` → `ClaimPayment`, unique; `IdempotencyKey NVARCHAR(100)` with binary collation (case-sensitive); `ResponseJson NVARCHAR(MAX)` (the original response); `CreatedOn` defaults to `SYSUTCDATETIME()` | One payment per key and claim; one key per payment |
 
-Conventions: `UNIQUEIDENTIFIER` keys, `DECIMAL(18,2)` money, `SMALLINT` enums, `DATETIME2` timestamps (UTC), `DATE` date-only values, `NVARCHAR` text. All constraints are explicitly named. Foreign keys use the default `NO ACTION` (no cascades). Every script can be re-run safely: each table and index is created only if missing.
+Conventions: `UNIQUEIDENTIFIER` keys, `DECIMAL(18,2)` money, `SMALLINT` enums, `DATETIME2` timestamps (UTC), `DATE` date-only values, `NVARCHAR` text. All constraints are explicitly named. Foreign keys use the default `NO ACTION` (no cascades). Every script can be re-run safely: each table and index is created only if missing, and each added column only if absent. Schema changes after the initial six scripts are new, additive scripts (007 onwards) rather than edits to earlier ones, so a database created from the earlier scripts is upgraded by running the new ones.
 
-Not enforced by the database (belongs to Application services, inside a transaction): claim status transitions, approval status, and the cumulative rule that completed payments must not exceed `ApprovedAmount`.
+**Why `Reason` is a column:** the status-change request carries a reason. Dropping it would lose the "why" from the audit trail, and folding it into `NewValue` would mix data with commentary. A nullable `NVARCHAR(500)` column (matching the request limit) keeps it queryable and lets future history entries (for example amount changes) record a reason too.
+
+Not enforced by the database (belongs to Application services, inside a transaction): claim status transitions and the amount requirements for approval and settlement statuses (both now enforced by `ClaimStatusService`), and the cumulative rule that completed payments must not exceed `ApprovedAmount` (enforced by the payment services under the claim-row lock, because it spans rows).
 
 Indexes are deliberately not added on `User.UserType` (small table, low selectivity) or on `ClaimHistory.ActionTakenBy` and `Document.UploadedBy` (no query filters by them, and users are never deleted).
 
@@ -400,7 +778,7 @@ What works today:
 
 - Windows (LocalDB is Windows-only)
 - .NET SDK capable of targeting .NET 8 (verified with SDK 9.0.301)
-- SQL Server: a default instance on `localhost`, or LocalDB (`MSSQLLocalDB`) for Development. Both use Windows authentication. A database named `ProtectYou` must exist.
+- SQL Server: a default instance on `localhost` (used by both `appsettings` files), or LocalDB (`MSSQLLocalDB`) with a connection-string override. Both use Windows authentication. The `ProtectYou` database is created by the setup script below.
 - `sqlcmd` (or SSMS / Azure Data Studio) to run the schema scripts.
 - Node.js and Angular CLI (Planned, not yet used)
 
@@ -411,20 +789,57 @@ The API reads `ConnectionStrings:DefaultConnection`:
 | Source | Value |
 |---|---|
 | `src/ProtectYou.API/appsettings.json` | `Server=localhost;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;` |
-| `src/ProtectYou.API/appsettings.Development.json` (overrides in Development) | `Server=(localdb)\MSSQLLocalDB;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;` |
-| Environment variable (overrides both) | `ConnectionStrings__DefaultConnection` |
+| `src/ProtectYou.API/appsettings.Development.json` (overrides in Development) | `Server=localhost;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;` |
+| Environment variable (overrides both) | `ConnectionStrings__DefaultConnection`, for example `Server=(localdb)\MSSQLLocalDB;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;` to use LocalDB |
+
+The database must exist on the instance the connection string names: SSMS connected to `localhost` and the API connected to LocalDB are two separate instances, and a missing database is reported as `Cannot open database "ProtectYou" requested by the login. The login failed.`
 
 Both committed values use Windows authentication and contain no credentials. Any connection string that needs a password must go in an environment variable or user secrets, never in `appsettings*.json`. The API fails at startup with a clear message if the setting is missing.
 
-### Create the schema
+### Create the database (one file, with demo data)
 
-Run the scripts in number order against the `ProtectYou` database. The scripts contain no `USE` statement, so the target database must be selected when running them (`-d ProtectYou`). This example targets LocalDB:
+The quickest way for anyone to get a working database is the single setup script. It creates the `ProtectYou` database if it does not exist, creates every table (the same schema as `database/001`–`007`) and loads demo data:
+
+```powershell
+sqlcmd -S localhost -E -C -b -i database\setup\ProtectYou_Setup.sql
+```
+
+For LocalDB use `-S "(localdb)\MSSQLLocalDB"` (and override the connection string as above). Or open the file in SSMS, Azure Data Studio or Visual Studio and execute it. It is safe to re-run: objects are created only if missing, and each demo row has a fixed ID and is inserted only if it is not already there (existing rows are never changed, so changes made through the API survive). To start again from clean demo data, drop the database first: `sqlcmd -S localhost -E -C -Q "DROP DATABASE IF EXISTS ProtectYou"` (this deletes everything in it).
+
+Demo data: 3 adjusters, 6 claimants, 2 partner repairers, 8 policies in six markets (GBP, EUR, USD, SGD, AUD, INR), and 12 claims covering every status, with consistent history, payments (including Pending and Failed ones, which do not count as settled) and document metadata (no actual files). The amounts follow the API's status rules, and several claims are prepared for trying an action:
+
+| Claim | Status | Try |
+|---|---|---|
+| `CLM-2026-0001` | Submitted | status → UnderReview (`200`) |
+| `CLM-2026-0003` | UnderReview | approve 7,000 (= liability) → Approved |
+| `CLM-2026-0004` | UnderReview | approve 16,500 (liability 22,000) → PartiallyApproved |
+| `CLM-2026-0005` | UnderReview | no approved amount yet: assess, then approve up to 2,900 |
+| `CLM-2026-0006` | PendingInformation | status → UnderReview (`200`) |
+| `CLM-2026-0007` | Approved | nothing paid: a completed payment below 5,400 → PartiallySettled, of 5,400 → Settled |
+| `CLM-2026-0008` | Approved | already paid in full: another completed payment → `409 PaymentLimitExceeded` |
+| `CLM-2026-0009` | PartiallyApproved | 10,000 of 30,000 paid: a completed payment → PartiallySettled |
+| `CLM-2026-0010` | PartiallySettled | 5,000 of 8,000 paid: a completed payment of 3,000 → Settled |
+| `CLM-2026-0011`, `CLM-2026-0012` | Settled, Rejected | status change (`409 InvalidStatusTransition`) or payment (`409 PaymentNotAllowed`); terminal |
+
+Any claim: `POST …/status` with Approved, PartiallyApproved, PartiallySettled or Settled → `400`.
+
+Claim IDs follow the pattern `CA000000-0000-0000-0000-0000000000NN` (`NN` = the claim number's last two digits). Adjusters are `AD000000-0000-0000-0000-00000000000{1,2,3}`; `appsettings.Development.json` sets `DevelopmentUser:UserId` to the first (Priya Raman), so the status endpoint works with no extra setup. The demo data is for local development only; the integration tests never run it (they run only the top-level `database/*.sql` scripts). The numbered scripts remain the source of truth for the schema: a new numbered script must also be added to the setup script.
+
+### Create the schema only
+
+To create the tables without demo data in an existing database, run the numbered scripts in number order against the `ProtectYou` database. The scripts contain no `USE` statement, so the target database must be selected when running them (`-d ProtectYou`). This example targets `localhost`:
 
 ```powershell
 Get-ChildItem database\*.sql | Sort-Object Name | ForEach-Object {
-    sqlcmd -S "(localdb)\MSSQLLocalDB" -E -C -b -d ProtectYou -i $_.FullName
+    sqlcmd -S localhost -E -C -b -d ProtectYou -i $_.FullName
 }
 ```
+
+**Upgrading a database created before Milestone 2:** run `database\007_Add_ClaimHistory_Reason.sql` (or simply re-run all scripts; they are idempotent). The API now reads and writes `ClaimHistory.Reason`, so claim details and status changes fail with a SQL error on a database without that column.
+
+**Upgrading a database created before the idempotency and payment-status changes:** run `database\008_Create_ClaimPaymentIdempotency.sql` and `database\009_Add_ClaimHistory_PaymentStatus.sql` (or re-run all scripts). Without 008, payments sent with an `Idempotency-Key` fail; without 009, every payment status change fails on the history insert (and is rolled back, returning `500 UnexpectedError`). The setup script already includes both.
+
+**Upgrading for consistent claim details:** run `database\010_Enable_Snapshot_Isolation.sql` against the `ProtectYou` database (or re-run all scripts). Without it, `GET /api/v1/claims/{claimId}` fails (SQL Server refuses a SNAPSHOT transaction, error 3952) and returns `500 UnexpectedError`. The setup script already includes it.
 
 ### Build and test
 
@@ -433,11 +848,11 @@ dotnet build ProtectYou.sln
 dotnet test ProtectYou.sln
 ```
 
-The solution has three test projects: `ProtectYou.Application.Tests` and `ProtectYou.API.Tests` need no database; `ProtectYou.Infrastructure.Tests` contains both unit tests and SQL Server integration tests.
+The solution has three test projects: `ProtectYou.Application.Tests` needs no database; `ProtectYou.API.Tests` hosts the API against a throwaway LocalDB database; `ProtectYou.Infrastructure.Tests` contains both unit tests and SQL Server integration tests.
 
 If an API instance is already running from `src/ProtectYou.API/bin`, `dotnet build` fails with `MSB3027`/`MSB3021` because the DLLs are locked. Stop that instance, or build to a separate output folder with `--artifacts-path`, for example `dotnet build ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts` followed by `dotnet test ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts --no-build`.
 
-The integration tests need a SQL Server instance. By default they use LocalDB (`(localdb)\MSSQLLocalDB`); set `PROTECTYOU_TEST_SQLSERVER` to a server connection string (without a database) to use another server. Each run creates a uniquely named `ProtectYou_IntegrationTests_<guid>` database, runs the `database/` scripts twice (to prove they are re-runnable) and drops the database at the end. They never touch the `ProtectYou` database. To run only the unit tests:
+The integration tests need a SQL Server instance. By default they use LocalDB (`(localdb)\MSSQLLocalDB`); set `PROTECTYOU_TEST_SQLSERVER` to a server connection string (without a database) to use another server. Each run creates a uniquely named `ProtectYou_IntegrationTests_<guid>` database, runs the `database/` scripts twice (to prove they are re-runnable) and drops the database at the end. They never touch the `ProtectYou` database. The API tests use the same fixture and are also marked `Category=Integration`. To run only the unit tests (no SQL Server needed):
 
 ```powershell
 dotnet test ProtectYou.sln --filter "Category!=Integration"
@@ -449,25 +864,32 @@ dotnet test ProtectYou.sln --filter "Category!=Integration"
 dotnet run --project src/ProtectYou.API --launch-profile https
 ```
 
-Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`. Claim list: `GET /api/v1/claims?pageNumber=1&pageSize=10`. The claim list needs the schema to exist in the configured database. There is no seed data, so it returns an empty page until claims are inserted.
+Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`. Claim list: `GET /api/v1/claims?pageNumber=1&pageSize=10`. Claim details: `GET /api/v1/claims/{claimId}`. Status change: `POST /api/v1/claims/{claimId}/status`. Assessment, approval, payments and history: `PUT …/financial-assessment`, `POST …/approval`, `POST`/`GET …/payments`, `GET …/history` (try them on demo claim `CLM-2026-0005`, which is UnderReview with no approved amount). The acting adjuster is `DevelopmentUser:UserId` in `src/ProtectYou.API/appsettings.Development.json` (or the `DevelopmentUser__UserId` environment variable); it defaults to a demo-data adjuster, so with a database made by the setup script nothing needs changing. With your own data, set it to the `UserId` of an adjuster in your database, otherwise the call returns `400` for `ActingUserId`. Examples are in `src/ProtectYou.API/ProtectYou.API.http`. The endpoints need the schema (including script 007) in the configured database.
 
 ## Known Limitations
 
 > **Placeholder.** Will be expanded as implementation progresses.
 
-- The only business endpoint is `GET /api/v1/claims`. There are no write workflows or frontend yet. Status transitions, approval status and the cumulative payment limit are therefore **not enforced anywhere yet**; only the single-row CHECK constraints are.
+- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record and list) and history. There are no endpoints for documents or repairer communication, and no frontend.
+- Completed and Failed payments are final: there is no reversal or refund flow.
+- The `Idempotency-Key` header is optional, for backward compatibility. Without it, a blind retry is rejected by the row-version check (no duplicate), but a client that reloads the claim and resends can still record the payment twice. Making the key required is a one-line validator change once clients send it. Stored keys are never purged.
+- Recording a payment that does not change the claim's status (pending, failed, or a completed one while already PartiallySettled) has no claim-history entry; the payment row itself is the record. Payment **status changes** are recorded (`FieldName = PaymentStatus`).
+- "Assessed" means an estimated liability above zero. Claims are created with an initial liability, so a claim can be approved without ever calling the assessment endpoint; requiring an explicit assessment would need a flag or history lookup.
+- History entries written in quick succession (for example ApprovedAmount and Status on approval, or PaymentStatus and Status on a completion) can share an `ActionTakenOn` value; their order is then decided by the random `ClaimHistoryId`, not by write order. This also makes the integration test `Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim` intermittently fail (observed once in three runs on 2026-12-13). Fix (not yet done): an increasing tie-breaker, for example a `BIGINT IDENTITY` sequence column on `ClaimHistory` used in the `ORDER BY`.
+- There is no authentication: every request acts as the configured development user (or, in Development, the adjuster named in `X-Adjuster-Id`). Any adjuster (not only the assigned one) may change a claim's status.
+- The details endpoint has no API-level tests (the status endpoint has API tests for rejected financial statuses and one manual transition), and `DevelopmentUserContext` has no tests; their HTTP status codes and response shapes are checked manually against LocalDB. The assessment, approval, payment and history endpoints have API tests for one end-to-end flow and selected errors; their rules are covered in depth by the SQL Server integration tests.
 - `adjusterId` on `GET /api/v1/claims` is a client-supplied development filter, not authorization. Any caller can list every claim. See the endpoint documentation.
-- `GET /api/v1/claims` has been verified with automated tests: SQL Server integration tests for the repository and `WebApplicationFactory` tests (with a fake repository) for the HTTP layer. It has **not** been exercised manually against the `ProtectYou` database, which has no schema applied yet.
+- Claim details now need `ALLOW_SNAPSHOT_ISOLATION ON` (script 010); a database without it fails the details read with `500`. With it on, every write also stores row versions in tempdb (small at these volumes; not measured). The seven queries are still separate round trips.
+- The endpoints have been verified with automated tests against throwaway LocalDB databases (SQL Server integration tests and `WebApplicationFactory` tests). The AI has **not** exercised the assessment, approval and payment endpoints manually against the `ProtectYou` database.
 - The claim list's sort order is fixed and cannot be changed by the client. `ClaimStatus` is serialized as a number, not a name.
 - `OPTION (RECOMPILE)` on the two claim-list queries trades a small compile cost per call for plans that fit the supplied filters. This has not been measured at volume.
-- The schema scripts have been run only against the throwaway integration-test databases. They have **not** yet been run against the `ProtectYou` database itself (see Create the schema).
-- No seed data.
+- The schema scripts, including 007–010, have been verified only against the throwaway integration-test databases (created from scratch and re-run). Applying 007–010 to an existing `ProtectYou` database has **not** been verified (see Create the schema only).
+- Demo data comes from a separate one-file setup script that repeats the numbered schema scripts; nothing automatically checks the two stay in step (the copy was compared column-for-column, constraint-for-constraint and index-for-index on 2026-12-13).
 - The older repository list methods `GetClaimsByAdjusterAsync` and `GetClaimsByStatusAsync` are still unbounded (not paginated) and were deliberately left unchanged. The claim list endpoint uses the paginated `SearchAsync` instead.
-- Database errors surface as `SqlException`, including unique violations (for example a duplicate claim number) that the API should eventually turn into `409`. Outside Development, ASP.NET Core returns a bare `500` with no details, so SQL details do not reach clients, but there is no consistent error response yet.
+- Transient database errors (deadlock, timeouts) are returned as `503` for the client to retry; the server does not retry automatically. Deadlock classification is by error number and has not been provoked in a test (timeouts, unique violations and a missing database have).
 - Random `Guid` (`NEWID`-style) clustered primary keys cause index fragmentation at scale. This is acceptable for the assessment's data volumes.
 - The `/health` endpoint has been verified as healthy against LocalDB in Development. The failure response (`503`) has not yet been observed against an unreachable server.
 - The test projects use the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
-- Centralized exception handling middleware is not implemented yet.
 - LocalDB-based setup is Windows-only.
 
 ## Assumptions
@@ -481,5 +903,8 @@ Recorded because the brief is deliberately underspecified. These were inferred, 
 - Concurrent edits by multiple adjusters on one claim are realistic and handled with optimistic concurrency, not last-write-wins.
 - Every foreign key column is `NOT NULL` except `ClaimHistory.ActionTakenBy`, because the approved schema marks only that one as nullable. This means every claim must have an adjuster (`AdjusterId`) when it is created.
 - The numeric values of `PolicyStatus` (Active, Expired, Cancelled), `PaymentStatus` (Pending, Completed, Failed) and `ClaimHistoryField` were not specified and were chosen here. `ClaimStatus` values follow the lifecycle order. Persisted values must never be renumbered.
-- `ClaimHistoryField` covers the claim fields that can change after creation. Payments and documents are recorded in their own tables, not as history entries.
+- `ClaimHistoryField` covers the claim fields that can change after creation. Payments and documents are recorded in their own tables, not as history entries; a payment appears in the history only through the settlement status change it causes.
+- Financial assessment is allowed in UnderReview and PendingInformation only, and approval only from UnderReview (the lifecycle). Any adjuster may assess, approve and record payments, not only the assigned one; there are no approval authority limits.
 - Creation timestamps are generated by the database in UTC (`SYSUTCDATETIME()`), not by the application.
+- **Status-change decisions (Milestone 2).** The acting adjuster comes from `IUserContext` (a configured development user, with an optional `X-Adjuster-Id` override in Development), must exist and must be of type Adjuster; any adjuster may change any claim (supervision and reassignment are realistic, and nothing in the brief restricts it). These two choices were made by the user when asked. The reason is optional. History stores status **names**, not numbers, so the audit trail stays readable if enum values are ever displayed raw.
+- **Amount requirements on approval and settlement statuses** (user decision when asked, Milestone 2): a status can only be Approved, PartiallyApproved, PartiallySettled or Settled when the amounts agree. **Superseded in part (user decision, 2026-12-13):** `POST …/status` no longer sets these statuses at all; they come only from the approval and payment endpoints, and the amount requirements are checked there as an invariant (`ClaimStatusInvariant`). This is a breaking change to `POST …/status` for those four values (`409` before, `400` now). One detail was chosen during implementation, not by the user: an approved amount of zero does not count as an approval, because approving nothing is effectively a rejection.
