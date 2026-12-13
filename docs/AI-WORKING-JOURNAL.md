@@ -31,7 +31,7 @@ The brief is deliberately underspecified. Decomposition, service boundaries, dat
 5. **Build features as vertical slices** in priority order: caseload, then claim detail, then status transitions, then documents, then messaging. Each slice goes through repository, service, controller and UI.
 6. **Validate each slice** with a build and tests before moving on.
 
-Current position (2026-12-13): steps 1–4 are complete. Backend slices built: the claim list (Milestone 1); claim details and status transitions (Milestone 2); financial assessment, approval, payments, payment history and claim history (Milestone 3). The frontend has not started.
+Current position (2026-12-13): steps 1–4 are complete. Slices built end to end (API and Angular UI): the caseload (list, status counts and outstanding exposure per currency), claim details, status transitions, financial assessment and approval, payments (record, complete or fail) with history, and documents (upload, list, download). Not built: repairer communication, authentication and per-adjuster caseloads, markets and claim type.
 
 ## 3. Initial Technology Decisions
 
@@ -40,7 +40,7 @@ Current position (2026-12-13): steps 1–4 are complete. Backend slices built: t
 | Backend | ASP.NET Core, .NET 8 | Allowed by the brief; strong fit for a transactional, relational domain. `net8.0` was already the target of the initial Visual Studio project and was kept. |
 | Data access | Dapper + Microsoft.Data.SqlClient | Explicit, reviewable SQL for a filter-heavy caseload. No migrations; schema is hand-written. |
 | Database | SQL Server LocalDB | Relational integrity, transactions, `rowversion` concurrency, zero-install on Windows. |
-| Frontend | Angular 19 (planned) | Opinionated structure for a form-heavy, route-heavy internal tool. Version set by the engineering standards. |
+| Frontend | Angular 19 | Opinionated structure for a form-heavy, route-heavy internal tool. Version set by the engineering standards. Built in `src/ProtectYou.Web/`. |
 | API docs | Swashbuckle (Swagger) | Already used by the initial project; OpenAPI output can drive a generated Angular client. |
 
 **Change from the earlier plan:** the first README draft named EF Core for data access and used the project names `ProtectYou.Api` and `ProtectYou.Domain`. The solution setup specified Dapper and the names `ProtectYou.API` and `ProtectYou.Core`, and the README was updated to match.
@@ -52,7 +52,7 @@ Current position (2026-12-13): steps 1–4 are complete. Backend slices built: t
 - **Repository interfaces live in Application** and are implemented in Infrastructure, so Application has no dependency on Dapper or SQL Server.
 - **No CQRS or MediatR.** These were explicitly excluded to keep the setup minimal. AutoMapper was excluded at first too, then adopted for database-model mapping (see "Database models and AutoMapper"). Application services map to response DTOs by hand.
 - **Projects live under `src/`**, with the solution file at the repository root.
-- **Multi-market:** single schema with a `MarketId` discriminator rather than schema-per-market (planned).
+- **Multi-market:** the intended design is a single schema with a `MarketId` discriminator rather than schema-per-market. Not built; see the README's Known gaps.
 - **Data access via a scoped `ProtectYouDbContext`** (introduced as `DbSession`, renamed and refactored on 2026-12-12): one connection and at most one transaction per request scope, shared by all repositories and the Unit of Work. Transaction logic (begin, commit, rollback) lives only in the context. `UnitOfWork` is the Application-facing interface that delegates to it. The connection factory is a singleton that only creates new, unopened connections. There is no `SaveChanges()`-style API, because Dapper does no change tracking.
 
 ---
@@ -1018,6 +1018,93 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 ---
 
+### 2026-12-13 — Rubric gap fixes, Phase 1: documentation accuracy
+
+**Prompt (summary):** a review against the assessment rubric found stale and contradictory documentation. Phase 1 (no code changes): remove every out-of-date "Planned", "not built", "placeholder" and "no frontend" statement from the README and the journal's current position; add a one-screen summary at the top of the README (what it is, how to run locally, key design decisions linked to ADRs, known gaps ranked for an adjuster, ranked next steps); turn the Final Reflection into a draft with facts from the journal and `[YOUR JUDGEMENT: …]` placeholders, not written in the author's voice. Later phases: ADRs, an exposure summary, repo hygiene and Docker.
+
+**What the AI did:**
+- README: new Summary section at the top; the old status note removed (the summary replaces it). Technology tables, solution layout, frontend structure (now lists both pages, all components, `DocumentService` and every pipe), "Planned Functional Modules" replaced by a Functional Modules table with Built / Not built per module and the backend and frontend pieces, the multi-market design marked as not built, "Planned contract" renamed API conventions, the i18n note corrected (there is no market configuration), the setup script's schema range corrected to 001–010, the Known Limitations placeholder removed together with bullets the summary now covers (claim type, adjuster filter, fixed sort), and one assumption (market-scoped caseloads) marked as not built.
+- Journal: current position, the frontend row of the technology table and the multi-market line brought up to date. Section 8 rewritten as a draft: facts gathered under each topic, with judgement placeholders.
+- The ADR links in the summary point at `docs/adr/0001…0007`, which Phase 2 creates; until then they are broken links.
+- The ranking of known gaps and next steps, and the one-line reasons, are the AI's proposal for the author to confirm.
+
+**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+
+**Verification:** documentation only; no build or tests were needed. A search of the README for "planned", "not built", "not started", "placeholder", "no frontend", "scaffold" and "not yet" was re-run after the edits; the remaining hits are accurate (modules marked Not built, the history tie-break fix not yet done, the `/health` failure path not yet observed).
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — Rubric gap fixes, Phase 2: Architecture Decision Records
+
+**Prompt (summary):** create `docs/adr/` with short ADRs (Context, Decision, Alternatives considered, Consequences; each under one page), numbered 0001–0007: modular monolith, Dapper, SQL Server, Angular 19, optimistic concurrency and payment idempotency, the error contract, and synchronous versus asynchronous operations. Take the reasoning from the README and the journal; do not invent rationale; mark unsourced sections "[TO CONFIRM]"; link each from the README summary.
+
+**What the AI did:**
+- Wrote the seven ADRs and an index (`docs/adr/README.md`), each ending with the sources it was taken from (README sections, journal entries, standards sections). Each is between about 200 and 340 words.
+- Marked **[TO CONFIRM]** where no source records the reasoning: a single unlayered project as an alternative (0001) and whether any later split is foreseen; PostgreSQL as an alternative (0003: the README gives reasons for SQL Server but never compares); any React comparison beyond the README's one-line trade-off (0004); exceptions for expected outcomes as an alternative (0006); and, in 0007, which operations would become asynchronous and the preferred mechanism. Those are inferred from the scope and the limitations (email/SMS out of scope, no repairer messaging, no virus scanning), not recorded decisions.
+- README: the summary's design decisions already linked the ADR files; added a link to the index and `docs/adr/` to the solution layout.
+
+**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+
+**Verification:** documentation only. Checked that the seven file names match the links in the README summary.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — Rubric gap fixes, Phase 3: outstanding liability exposure
+
+**Prompt (summary):** the brief asks "What does the system need to know about outstanding liability exposure?". Add `GET /api/v1/claims/exposure-summary` with the same filters as `status-counts`, grouped by `Policy.CurrencyCode` and never adding currencies together. Per currency: `openClaimCount`, `totalEstimatedLiability` for open claims (every status except Settled and Rejected), and `approvedUnpaidAmount` (approved amount minus completed payments, for Approved, PartiallyApproved and PartiallySettled claims). One SQL query, layered like status-counts, with unit, SQL integration and API tests. Frontend: a typed DTO, a `ClaimService` method and an exposure card on the caseload with its own loading, error and empty states, refetching only when the status-counts filters change.
+
+**What the AI did:**
+- **Backend:** `ClaimExposureSummary` / `CurrencyExposure` DTOs; `IClaimRepository.GetExposureByCurrencyAsync`; `ClaimQueries.ExposureByCurrency` (open claims filtered from `dbo.Claim` with the shared filter fragment, joined to `dbo.Policy`, completed payments summed per claim with `OUTER APPLY`, `GROUP BY CurrencyCode`, `OPTION (RECOMPILE)`); `ClaimService.GetExposureSummaryAsync`; `[HttpGet("exposure-summary")]`. The status and payment-status values are typed parameters from the enums.
+- **Reuse instead of duplication:** the endpoint takes the existing `ClaimStatusCountQuery` and its validator (its doc comment now names both endpoints), and the service's filter-to-criteria code is shared by both summaries (`ToSummaryCriteria`). No schema change: `IX_ClaimPayment_ClaimId` already includes `PaymentStatus` and `Amount`.
+- **Frontend:** `ClaimExposureSummaryDto` / `CurrencyExposureDto`, `ClaimService.getExposureSummary`, a new `claim-caseload-exposure` component (a table, one row per currency, amounts through the `money` pipe), and the caseload page now derives one `summaryFilters$` stream used by both the counts and the exposure, with a separate retry for each.
+- **Docs:** README API table, an endpoint section with the demo-data response, the caseload table and design decisions, Functional Modules (now Built), the summary's ranked gaps and next steps (exposure removed from both and the remaining items renumbered), a Known Limitation (per currency only, no exchange rates, three separate requests), and a `.http` example.
+- **Decision recorded for the author:** in the demo data an UnderReview claim can carry an approved amount (seeded before the approval endpoint existed). Following the prompt's status list, it counts 0 towards approved-unpaid.
+
+**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+
+**Verification:**
+
+| Check | Result |
+|---|---|
+| Backend build | 0 errors, the same 3 warnings as before |
+| Backend tests | Application 288, Infrastructure 237, API 52: **577 passed**, 0 failed (14 new: 5 service, 1 parameter, 3 SQL Server integration, 5 API) |
+| Frontend type-check (`tsc` app and spec) and production build | Clean, no warnings |
+| Frontend tests | **154 of 154 passed** (6 new: 1 service, 4 component, 1 page; existing page tests now also check the exposure is not re-requested on paging or a list retry) |
+| Real data | The setup script was run into a throwaway LocalDB database. The current API build, run against it, returned per-currency figures that matched a direct SQL read of every claim and payment (AUD 2 / 23,000 / 3,000; EUR 1 / 7,000 / 0; GBP 2 / 9,200 / 5,400; INR 1 / 160,000 / 0; SGD 2 / 14,900 / 0; USD 2 / 62,000 / 20,000). A claim-number filter narrowed it to one GBP claim, and a reversed date range returned `400`. Headless Chrome screenshots of the caseload at 1440 px and 520 px showed the card with each currency's own symbol. The API, dev server and throwaway database were then stopped and dropped. The user's `ProtectYou` database was not used. |
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
+### 2026-12-13 — Rubric gap fixes, Phase 4: repo hygiene and running on any machine
+
+**Prompt (summary):** delete the top-level `ProtectYou/` template folder after confirming nothing references it; add `docker-compose.yml` with SQL Server 2022, the SA password in a git-ignored `.env` with a committed `.env.example`; document running the setup script against the container, the SQL-login connection string through `ConnectionStrings__DefaultConnection` (never in `appsettings*.json`), `PROTECTYOU_TEST_SQLSERVER` for the integration tests, and honestly that the image is x64-only (Rosetta on Apple Silicon); give macOS and Linux a working run path while keeping the Windows/LocalDB one; run every build and test possible.
+
+**What the AI did:**
+- Confirmed `ProtectYou.sln` lists only the `src/` and `tests/` projects and that nothing else references the template (only historical journal text mentions it), then removed `ProtectYou/` (`git rm`, staged as deletions, not committed).
+- `docker-compose.yml`: `sqlserver` (`mcr.microsoft.com/mssql/server:2022-latest`, `platform: linux/amd64`, Developer edition, a named volume, a `sqlcmd` health check) and a one-shot `setup` service that waits for the health check and runs `database/setup/ProtectYou_Setup.sql` with the image's own `sqlcmd`. The password comes only from `.env` (`${MSSQL_SA_PASSWORD:?…}` fails fast if missing). The host port defaults to **14333**, not 1433, because the author's machine already has a SQL Server default instance on 1433.
+- `.env.example` with a placeholder password; `.env` was already in `.gitignore` (checked with `git check-ignore`).
+- README: a macOS/Linux block in the summary's run instructions, a new "macOS and Linux: SQL Server in Docker" setup section (compose, re-running setup, manual `sqlcmd` alternative, connection-string and test environment variables, the dev-certificate note for the `https` profile, Apple Silicon), updated prerequisites, design-decision bullet, LocalDB trade-off, solution layout and Known Limitations; the line about the template folder removed. ADR 0003's Windows-only consequence updated.
+
+**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+
+**Verification:**
+
+| Check | Result |
+|---|---|
+| Docker | **Not run.** Docker is not installed on this machine, so `docker compose up`, the health check and the setup service are unverified. The compose file was parsed as valid YAML (with the `js-yaml` already in the frontend's `node_modules`); the setup script contains no Windows paths. Not tried on macOS, Linux or Apple Silicon. |
+| Backend build | 0 errors, 0 warnings |
+| Backend tests (LocalDB) | Application 288/288, API 52/52. Infrastructure: 235/237 on the first run, 236/237 on the second, **237/237** on the third. The failures were `Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim` (history) and `PaymentHistory_IsNewestFirst_AndCountsOnlyCompletedPayments` (payments): both order rows written in quick succession by timestamp, and when two share a timestamp the tie-break is a random ID. This is the known ordering limitation, not caused by this phase (no C# code changed). |
+| Frontend | `tsc` app and spec clean; production build clean; **154/154** tests passed |
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
 ## 6. AI Suggestions Rejected or Modified
 
 ### Microsoft.Data.SqlClient version (modified by the AI before acceptance)
@@ -1383,11 +1470,56 @@ See the runtime checks in the tables above. None of the claim endpoints has been
 
 ## 8. Final Reflection
 
-> To be completed at the end of the assessment.
+> **Draft for the author to complete.** The facts under each topic were gathered by the AI from this journal; the judgements are not the AI's to make. Every `[YOUR JUDGEMENT: …]` line is to be written by the author.
 
-Planned topics:
+### Where AI assistance saved time
 
-- Where AI assistance saved the most time
-- Where AI output needed correction, and how problems were caught
-- What would be done differently
-- How confident I am in AI-generated parts of the codebase, and why
+Facts from the journal:
+- Scaffolding: the four-project solution, references and packages (2026-12-12); the Angular 19 project, `ApiService`, error interceptor and models (2026-12-13).
+- Boilerplate with rules attached: repositories, query classes, Db models and AutoMapper profile; request validators; typed DTOs mirroring the backend contract.
+- Tests at volume: every allowed and disallowed status pair, payment limits and concurrency cases, SQL Server integration tests on throwaway databases, `HttpTestingController` service tests, component tests.
+- Diagnosis: the empty caseload columns traced to a stale API process (not a code defect); the intermittent history test traced to same-timestamp ordering.
+- Verification runs: headless Chrome driven against an AI-started API and a throwaway database, with screenshots, for the caseload, claim details, payments and documents.
+
+[YOUR JUDGEMENT: where the time saving was real, and where reviewing AI output cost as much as writing it]
+
+### Where AI output needed correction, and how it was caught
+
+Logged AI mistakes (section 6 and the interaction log):
+- Unintended read-only database query when an old API process still held the port (2026-12-12); caught from the startup log.
+- AutoMapper change delivered without a build, with a wrong `IMapper` lifetime stated in docs (2026-12-12); caught by the next task's build and tests.
+- `[Produces("application/json")]` overriding `application/problem+json` (2026-12-12); caught by the API tests.
+- Frontend: a template using `as` on an `@else if` (Angular NG5002), tests asserting concatenated text, a Python edit that silently failed on `€` (wrong file encoding), a timing-sensitive dialog test; caught by the test runs.
+- Layout defects (table wider than its panel, clipped View column, misaligned action cells, unstyled radio buttons); caught by the AI's own screenshots.
+- Component stylesheets over the 4 kB budget; caught by `ng build` warnings.
+- Documents: the validation error key differed (`File` vs `file`) depending on whether a file was bound; caught by the API tests.
+
+[YOUR JUDGEMENT: which of these would have reached a reviewer without tests or screenshots, and what that says about how to use the tool]
+
+### Suggestions rejected or modified
+
+From section 6 and the interaction log:
+- Rejected: a throwaway integration-test database at first (later adopted); running schema scripts against `ProtectYou`; further runtime checks and test-package upgrades (2026-12-12).
+- Rejected: a new `GET /api/v1/adjusters` endpoint and `UserService` for the caseload's adjuster filter; the filter was deferred.
+- Modified by the user: the Claims Listing API plan (long offset arithmetic, `adjusterId` documented as not authorization, LIKE escaping, cancellation tokens).
+- Changed after discussion: the identity stub from an `X-Adjuster-Id` header to a configured development user with a Development-only header override; in-memory test fakes replaced by LocalDB-backed tests.
+- Chosen by the user from AI options: amount requirements on top of the transition matrix; the status endpoint restricted to manual transitions; the approved-amount limit enforced in the API, not only the form.
+- Flagged by the AI and kept: PartiallySettled placed in the "Awaiting settlement" stage, which the requested mapping had left out.
+
+[YOUR JUDGEMENT: the reasoning behind the rejections, and whether any of them should be revisited]
+
+### Areas with the least manual verification
+
+From the journal and the README's Known Limitations:
+- Nothing has been run by the AI against the user's own `ProtectYou` database since the read-only checks; schema scripts 007–010 have not been applied to an existing database by the AI.
+- The `/health` failure response (`503`) and the deadlock classification have never been observed.
+- The 11 MB request-size refusal for uploads is not covered by a test.
+- `DevelopmentUserContext` has no tests; the claim details endpoint has no API-level test.
+- Frontend DTOs are hand-copied from the backend; nothing checks them against the API automatically.
+- There are no browser end-to-end tests; browser checks were manual, scripted runs.
+
+[YOUR JUDGEMENT: how confident you are in each area, and which you would verify first]
+
+### What would be done differently
+
+[YOUR JUDGEMENT: what you would change in the process or the design if starting again]

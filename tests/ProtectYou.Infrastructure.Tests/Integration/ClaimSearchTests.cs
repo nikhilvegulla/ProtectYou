@@ -333,6 +333,123 @@ public sealed class ClaimSearchTests : IAsyncLifetime
         Assert.Empty(await _repository.CountByStatusAsync(Criteria(parties)));
     }
 
+    [Fact]
+    public async Task ExposureByCurrency_GroupsOpenClaimsByCurrency_AndOnlyCompletedPaymentsReduceTheUnpaidAmount()
+    {
+        ClaimParties gbp = await ClaimParties.CreateAsync(_database);
+        ClaimParties eur = gbp with { PolicyId = await _database.InsertPolicyAsync(gbp.ClaimantId, currencyCode: "EUR") };
+        ClaimParties otherAdjuster = await ClaimParties.CreateAsync(_database);
+
+        // GBP: three open claims (6,000 liability); approved-unpaid = (1,500 - 500) + (1,200 - 400) = 1,800.
+        await InsertClaimAsync(gbp, BaseCreatedOn);
+        Claim approved = await InsertClaimAsync(gbp, BaseCreatedOn.AddMinutes(1), c =>
+        {
+            c.Status = ClaimStatus.Approved;
+            c.ApprovedAmount = 1_500m;
+        });
+        await InsertPaymentAsync(approved.ClaimId, 500m, PaymentStatus.Completed);
+        await InsertPaymentAsync(approved.ClaimId, 300m, PaymentStatus.Pending);
+        await InsertPaymentAsync(approved.ClaimId, 200m, PaymentStatus.Failed);
+        Claim partiallySettled = await InsertClaimAsync(gbp, BaseCreatedOn.AddMinutes(2), c =>
+        {
+            c.Status = ClaimStatus.PartiallySettled;
+            c.ApprovedAmount = 1_200m;
+        });
+        await InsertPaymentAsync(partiallySettled.ClaimId, 400m, PaymentStatus.Completed);
+
+        // Closed claims are not exposure.
+        Claim settled = await InsertClaimAsync(gbp, BaseCreatedOn.AddMinutes(3), c =>
+        {
+            c.Status = ClaimStatus.Settled;
+            c.ApprovedAmount = 2_000m;
+        });
+        await InsertPaymentAsync(settled.ClaimId, 2_000m, PaymentStatus.Completed);
+        await InsertClaimAsync(gbp, BaseCreatedOn.AddMinutes(4), c => c.Status = ClaimStatus.Rejected);
+
+        // EUR: two open claims (4,000 liability); approved-unpaid = 2,500 (the under-review claim counts as 0).
+        await InsertClaimAsync(eur, BaseCreatedOn.AddMinutes(5), c =>
+        {
+            c.Status = ClaimStatus.PartiallyApproved;
+            c.EstimatedLiability = 3_000m;
+            c.ApprovedAmount = 2_500m;
+        });
+        await InsertClaimAsync(eur, BaseCreatedOn.AddMinutes(6), c =>
+        {
+            c.Status = ClaimStatus.UnderReview;
+            c.EstimatedLiability = 1_000m;
+        });
+
+        // Another adjuster's claim is outside the filter.
+        await InsertClaimAsync(otherAdjuster, BaseCreatedOn, c => c.Status = ClaimStatus.UnderReview);
+
+        IReadOnlyList<CurrencyExposure> exposure =
+            await _repository.GetExposureByCurrencyAsync(Criteria(gbp, status: ClaimStatus.Rejected));
+
+        Assert.Collection(
+            exposure,
+            euros =>
+            {
+                Assert.Equal("EUR", euros.CurrencyCode);
+                Assert.Equal(2, euros.OpenClaimCount);
+                Assert.Equal(4_000m, euros.TotalEstimatedLiability);
+                Assert.Equal(2_500m, euros.ApprovedUnpaidAmount);
+            },
+            pounds =>
+            {
+                Assert.Equal("GBP", pounds.CurrencyCode);
+                Assert.Equal(3, pounds.OpenClaimCount);
+                Assert.Equal(6_000m, pounds.TotalEstimatedLiability);
+                Assert.Equal(1_800m, pounds.ApprovedUnpaidAmount);
+            });
+    }
+
+    [Fact]
+    public async Task ExposureByCurrency_AppliesTheClaimNumberAndDateFilters_LikeTheStatusCounts()
+    {
+        ClaimParties parties = await ClaimParties.CreateAsync(_database);
+        string prefix = UniquePrefix();
+        await InsertClaimAsync(parties, BaseCreatedOn, c =>
+        {
+            c.ClaimNumber = $"{prefix}-A";
+            c.IncidentDate = new DateOnly(2026, 4, 1);
+        });
+        await InsertClaimAsync(parties, BaseCreatedOn.AddMinutes(1), c =>
+        {
+            c.ClaimNumber = $"{prefix}-B";
+            c.IncidentDate = new DateOnly(2026, 5, 1);
+        });
+        await InsertClaimAsync(parties, BaseCreatedOn.AddMinutes(2), c => c.IncidentDate = new DateOnly(2026, 4, 15));
+
+        ClaimListCriteria criteria = Criteria(claimNumber: prefix, from: new DateOnly(2026, 4, 1), to: new DateOnly(2026, 4, 30));
+        CurrencyExposure exposure = Assert.Single(await _repository.GetExposureByCurrencyAsync(criteria));
+        IReadOnlyDictionary<ClaimStatus, int> counts = await _repository.CountByStatusAsync(criteria);
+
+        Assert.Equal(1, exposure.OpenClaimCount);
+        Assert.Equal(counts.Values.Sum(), exposure.OpenClaimCount);
+        Assert.Equal(2_000m, exposure.TotalEstimatedLiability);
+    }
+
+    [Fact]
+    public async Task ExposureByCurrency_OnlyClosedClaims_ReturnsNoEntries()
+    {
+        ClaimParties parties = await ClaimParties.CreateAsync(_database);
+        await InsertClaimAsync(parties, BaseCreatedOn, c =>
+        {
+            c.Status = ClaimStatus.Settled;
+            c.ApprovedAmount = 2_000m;
+        });
+        await InsertClaimAsync(parties, BaseCreatedOn.AddMinutes(1), c => c.Status = ClaimStatus.Rejected);
+
+        Assert.Empty(await _repository.GetExposureByCurrencyAsync(Criteria(parties)));
+    }
+
+    private Task InsertPaymentAsync(Guid claimId, decimal amount, PaymentStatus status) => _database.ExecuteAsync(
+        """
+        INSERT INTO dbo.ClaimPayment (PaymentId, ClaimId, Amount, PaymentStatus, PaymentDate)
+        VALUES (NEWID(), @ClaimId, @Amount, @PaymentStatus, SYSUTCDATETIME());
+        """,
+        new { ClaimId = claimId, Amount = amount, PaymentStatus = (short)status });
+
     private static string UniquePrefix() => $"T{Guid.NewGuid():N}"[..12];
 
     /// <summary>Inserts claims one minute apart, oldest first.</summary>

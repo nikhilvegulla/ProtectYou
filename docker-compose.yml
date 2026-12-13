@@ -1,0 +1,46 @@
+# SQL Server 2022 for running ProtectYou on macOS, Linux or Windows without a local SQL Server install.
+#
+#   cp .env.example .env        # then set MSSQL_SA_PASSWORD in .env (never commit .env)
+#   docker compose up -d        # starts SQL Server, then the one-shot "setup" service creates the
+#                               # ProtectYou database, tables and demo data (database/setup/ProtectYou_Setup.sql)
+#
+# The setup script is safe to re-run: "docker compose run --rm setup".
+# The image is x64 only; on Apple Silicon it runs under Docker Desktop's Rosetta emulation (see README).
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env (copy .env.example)}
+    ports:
+      # Host port 14333 by default, so it does not clash with a SQL Server already listening on 1433.
+      - "${SQLSERVER_PORT:-14333}:1433"
+    volumes:
+      - protectyou-sqlserver:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -b -Q \"SELECT 1\" -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  setup:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env (copy .env.example)}
+    volumes:
+      - ./database/setup:/setup:ro
+    entrypoint:
+      - /bin/bash
+      - -c
+      - /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -i /setup/ProtectYou_Setup.sql
+    restart: "no"
+
+volumes:
+  protectyou-sqlserver:

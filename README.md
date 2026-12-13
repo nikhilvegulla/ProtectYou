@@ -1,10 +1,62 @@
 # ProtectYou — Claims Workbench
 
-A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-facing interface to manage a caseload, review claim details, move claims through their lifecycle, assess and approve amounts, track payments, attach documents, and track communication with partner repairers.
+**Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server · Angular 19
 
-**Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
+## Summary
 
-> **Status: backend Milestone 3 complete; frontend caseload, claim details, claim workflow actions and payments in place.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change), history and documents (upload, list, download), with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, typed API services, error interceptor the **claims caseload** (overview counts, filters, server-side paginated table) and a **claim details** page with the status change, financial assessment, approval and payment actions (record a payment, mark a pending payment completed or failed), and a Documents section for uploading and downloading files. Repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+### What it is
+
+An adjuster-facing Claims Workbench for ProtectYou Insurance: a caseload of motor and property claims with status counts, outstanding exposure per currency and filters, and a claim page where the adjuster moves the claim through its lifecycle, assesses and approves amounts, records payments, and uploads documents. It is one ASP.NET Core API over SQL Server and one Angular 19 app, both run locally. Repairer communication, authentication and markets are not built (see Known gaps).
+
+### How to run locally
+
+Windows with SQL Server on `localhost` (details and the LocalDB variant in [Setup Instructions](#setup-instructions)):
+
+```powershell
+sqlcmd -S localhost -E -C -b -i database\setup\ProtectYou_Setup.sql   # database, tables, demo data
+dotnet run --project src/ProtectYou.API --launch-profile https           # API on https://localhost:7097
+cd src/ProtectYou.Web; npm install; npm start                             # app on http://localhost:4200
+```
+
+macOS or Linux (SQL Server in Docker; details in [macOS and Linux: SQL Server in Docker](#macos-and-linux-sql-server-in-docker)):
+
+```bash
+cp .env.example .env          # set MSSQL_SA_PASSWORD
+docker compose up -d          # SQL Server 2022 + one-shot setup (database, tables, demo data)
+export ConnectionStrings__DefaultConnection="Server=localhost,14333;Database=ProtectYou;User Id=sa;Password=<your MSSQL_SA_PASSWORD>;TrustServerCertificate=True;"
+dotnet run --project src/ProtectYou.API --launch-profile https
+cd src/ProtectYou.Web && npm install && npm start
+```
+
+### Key design decisions
+
+Each links to a short Architecture Decision Record; the index is [docs/adr/](docs/adr/README.md).
+
+- **Modular monolith, lightweight Clean Architecture:** one deployable with four projects; simple to run and change, but no independent scaling ([ADR 0001](docs/adr/0001-modular-monolith.md)).
+- **Dapper with hand-written SQL:** caseload queries and indexes stay visible; schema scripts and concurrency are written by hand, with no migrations ([ADR 0002](docs/adr/0002-dapper-hand-written-sql.md)).
+- **SQL Server:** relational integrity, transactions, `ROWVERSION` and snapshot reads; Windows uses a local instance or LocalDB, macOS and Linux a Docker container ([ADR 0003](docs/adr/0003-sql-server.md)).
+- **Angular 19:** structure, typed forms and routing for a form- and route-heavy tool, at the cost of a heavier framework ([ADR 0004](docs/adr/0004-angular-19.md)).
+- **Optimistic concurrency and idempotent payments:** `rowVersion` on every claim write and an `Idempotency-Key` on payments; clients must reload on conflict ([ADR 0005](docs/adr/0005-concurrency-and-idempotency.md)).
+- **One error contract:** ProblemDetails with a stable `code`, and `503` with `Retry-After` for transient database errors; retries are the client's decision ([ADR 0006](docs/adr/0006-error-contract.md)).
+- **Everything synchronous for now:** every write completes in its request; notifications, repairer messaging and file scanning would be the first async work ([ADR 0007](docs/adr/0007-sync-vs-async.md)).
+
+### Known gaps
+
+Ranked by how much they matter to an adjuster:
+
+1. **No authentication or per-adjuster caseload.** Everyone acts as one configured development adjuster and sees every claim; there is no adjuster filter.
+2. **No repairer communication.** The brief names it; there is no table, API or screen.
+3. **No market or claim-type model.** Currency comes from the policy; there is no market dimension or motor/property type, so exposure is shown per currency, not per market.
+4. **Caseload cannot be sorted** (fixed newest-first order).
+5. Smaller gaps: payments cannot be reversed, documents cannot be deleted, history entries with the same timestamp can appear in either order. The full list is in [Known Limitations](#known-limitations).
+
+### What I would tackle next
+
+1. **Authentication and "my caseload"**: every access rule, and the adjuster filter, depends on knowing who the user is.
+2. **Repairer communication**: the last capability the brief names that is missing.
+3. **Market and claim type in the model**: the brief's six markets and two lines of business are not represented, and exposure would then be reported per market as well as per currency.
+4. **An ordering column for history and payments**: fixes same-timestamp ordering and the two intermittently failing integration tests (history and payment-history order).
+5. **Browser end-to-end tests**: the main workflows are covered by unit, integration and API tests, and only manually in a browser.
 
 ---
 
@@ -33,10 +85,10 @@ ProtectYou Insurance processes **motor and property claims across six markets**.
 | Area | Constraint | Choice |
 |---|---|---|
 | **Backend** | C#/.NET or Java/Spring Boot | ASP.NET Core (.NET 8) |
-| **Frontend** | Any, must be justified | Angular 19 (Planned) |
+| **Frontend** | Any, must be justified | Angular 19 |
 | **Database** | Any, must be justified | SQL Server (LocalDB for local dev) |
 | **Deployment** | No pipeline required | None — local only |
-| **Runtime** | Must run locally | SQL Server LocalDB, no containers |
+| **Runtime** | Must run locally | SQL Server on `localhost` or LocalDB |
 
 ---
 
@@ -45,14 +97,14 @@ ProtectYou Insurance processes **motor and property claims across six markets**.
 | Layer | Technology | Status |
 |---|---|---|
 | Runtime / target framework | .NET 8 (`net8.0`) | In place |
-| Web API | ASP.NET Core Web API (controllers) | In place: `/health`, `GET /api/v1/claims`, `GET /api/v1/claims/{claimId}`, `POST /api/v1/claims/{claimId}/status` |
+| Web API | ASP.NET Core Web API (controllers) | In place: `/health` and the claim endpoints listed under [API Documentation](#api-documentation) |
 | API documentation | Swashbuckle.AspNetCore 6.6.2 (Swagger / OpenAPI) | In place |
 | Data access | Dapper 2.1.100, AutoMapper 15.1.4 | In place: `ProtectYouDbContext`, database models, six repositories and Unit of Work |
 | SQL Server driver | Microsoft.Data.SqlClient 7.1.2 | In place: connection factory |
 | Configuration / DI / health checks | Microsoft.Extensions.Configuration.Abstractions 8.0.0, DependencyInjection.Abstractions 8.0.2, Diagnostics.HealthChecks.Abstractions 8.0.34 | In place (Infrastructure). Application references only DependencyInjection.Abstractions 8.0.2, for `AddApplication()` |
 | Tests | xUnit 2.5.3, Microsoft.NET.Test.Sdk 17.8.0, Microsoft.AspNetCore.Mvc.Testing 8.0.34 (API tests only) | In place: Application unit tests, Infrastructure unit and SQL Server integration tests, API tests with `WebApplicationFactory` |
 | Database | SQL Server (`localhost`; LocalDB also works via the connection string) | Schema scripts in `database/` |
-| Frontend | Angular 19 | Planned |
+| Frontend | Angular 19.2, TypeScript strict, Karma/Jasmine | In place: `src/ProtectYou.Web/` |
 
 ### Why ASP.NET Core
 
@@ -69,7 +121,7 @@ Dapper keeps SQL explicit. The caseload view is a filter-heavy query problem (st
 - **Optimistic concurrency.** `rowversion` columns support safe concurrent edits by multiple adjusters.
 - **Zero-install locally.** LocalDB ships with Visual Studio's data workload or the SQL Server Express installer. No Docker or service to manage.
 
-Trade-off accepted: LocalDB is Windows-only and single-user. Pointing at a full SQL Server instance only requires a different connection string.
+Trade-off accepted: LocalDB is Windows-only and single-user. Pointing at a full SQL Server instance only requires a different connection string; on macOS and Linux that instance is the SQL Server container in `docker-compose.yml`.
 
 ### Why Angular 19
 
@@ -91,13 +143,16 @@ A lightweight Clean Architecture inside a **modular monolith**: one deployable w
 ProtectYou/
 ├── ProtectYou.sln
 ├── README.md
+├── docker-compose.yml             SQL Server 2022 + one-shot setup, for macOS/Linux (password from .env)
+├── .env.example                   Placeholder for MSSQL_SA_PASSWORD; copy to .env (git-ignored)
 ├── .cursor/
 │   ├── rules/engineering-standards.mdc
 │   └── skills/protectyou-engineering-standards/SKILL.md
-├── database/                      001_Create_User.sql … 006_Create_Document.sql, 007_Add_ClaimHistory_Reason.sql (run in number order)
+├── database/                      001_Create_User.sql … 010_Enable_Snapshot_Isolation.sql (run in number order)
 │   └── setup/                     ProtectYou_Setup.sql: one-file local setup (database + all tables + demo data)
 ├── docs/
-│   └── AI-WORKING-JOURNAL.md
+│   ├── AI-WORKING-JOURNAL.md
+│   └── adr/                       Architecture Decision Records 0001–0007 and an index
 ├── src/
 │   ├── ProtectYou.API/
 │   │   ├── Controllers/           ClaimsController (all claim, financial, payment and history endpoints)
@@ -145,7 +200,7 @@ ProtectYou/
 │   │   ├── UnitOfWork/            UnitOfWork
 │   │   ├── Storage/               LocalDocumentStorage (IDocumentStorage on the local disk)
 │   │   └── Extensions/            ServiceCollectionExtensions (AddInfrastructure)
-│   └── ProtectYou.Web/            Angular 19 frontend (scaffold; see Frontend structure below)
+│   └── ProtectYou.Web/            Angular 19 frontend (see Frontend structure below)
 └── tests/
     ├── ProtectYou.Application.Tests/  Rules, validators, services, results and AddApplication tests (no database)
     │   └── Fakes/                 FakeClaimRepository
@@ -153,14 +208,13 @@ ProtectYou/
     │   ├── Fakes/                 In-memory ADO.NET fakes for unit tests
     │   └── Integration/           SQL Server tests (schema, repositories, Unit of Work, claim search,
     │                              claim details and status-change workflow)
-    └── ProtectYou.API.Tests/          WebApplicationFactory tests for the three claim endpoints (fakes, no database)
+    └── ProtectYou.API.Tests/          WebApplicationFactory tests of the real API against a throwaway SQL Server database
 ```
 
-The `ProtectYou/` folder at the root holds the original Visual Studio Web API template project. It is no longer part of the solution and can be deleted.
 
-### Frontend structure (scaffold)
+### Frontend structure
 
-`src/ProtectYou.Web/` is an Angular 19 CLI project (standalone components, strict TypeScript and strict templates, SCSS, Karma and Jasmine). The first feature, the claims caseload, is built (see [Claims caseload (frontend)](#claims-caseload-frontend)); claim details and the workflow screens are not.
+`src/ProtectYou.Web/` is an Angular 19 CLI project (standalone components, strict TypeScript and strict templates, SCSS, Karma and Jasmine). It has two routed pages: the claims caseload and claim details with its workflow actions, payments and documents.
 
 ```
 src/ProtectYou.Web/
@@ -170,32 +224,36 @@ src/ProtectYou.Web/
     ├── styles.scss                Design tokens, base typography, focus style, reduced motion
     └── app/
         ├── app.config.ts          provideRouter, provideHttpClient(withInterceptors([errorInterceptor]))
-        ├── app.routes.ts          Lazy routes: "" redirects to /claims, "claims" caseload page, "**" not-found page
+        ├── app.routes.ts          Lazy routes: "" redirects to /claims, "claims" caseload, "claims/:claimId" details, "**" not found
         ├── layouts/app-shell/     Skip link, header, labelled navigation, <main> with the router outlet
-        ├── components/            claims/: claim-caseload-page (routed), claim-caseload-summary, claim-caseload-filters,
-        │                          claim-caseload-table, claim-caseload-pagination, claim-status-badge;
+        ├── components/            claims/: caseload (claim-caseload-page, -summary, -exposure, -filters, -table, -pagination),
+        │                          details (claim-details-page, claim-history-timeline, claim-status-action,
+        │                          claim-assessment-action, claim-approval-action, claim-payments-panel,
+        │                          claim-payments-table, claim-record-payment-action, claim-payment-status-action,
+        │                          claim-documents-panel), claim-status-badge; shared/: action-dialog, page-notice;
         │                          not-found/not-found-page
         ├── models/                DTOs and enums mirroring the backend contract, by entity:
         │                          claim/, payment/, policy/, user/, document/, common/ (PagedResultDto,
         │                          ProblemDetailsDto, ApiError, ApiErrorCode, LoadState); caseload view models
         │                          (ClaimCaseloadQuery, ClaimStatusCounts, CaseloadSummaryCard)
-        ├── services/              ApiService (abstract), ClaimService, PaymentService
+        ├── services/              ApiService (abstract), ClaimService, PaymentService, DocumentService
         ├── interceptors/          errorInterceptor (functional)
-        └── pipes/                 claimStatusLabel, paymentStatusLabel
+        └── pipes/                 claimStatusLabel, paymentStatusLabel, money, apiTimestamp
 ```
 
-- **`ApiService`** is an abstract class with `inject(HttpClient)`, the base URL from `environment.apiBaseUrl`, and protected typed `get`, `post` and `put` methods (the only verbs the API uses). It encodes route segments and has no entity logic or error handling.
-- **`ClaimService`** covers list, status counts (see the caseload), details, status, financial assessment, approval and history; **`PaymentService`** covers payment history, recording (with a caller-supplied `Idempotency-Key`) and payment status changes. Every public method returns a typed `Observable<…Dto>`. **`DocumentService`** covers the document list, upload (multipart, with progress events) and download (as a `Blob`). There is no `UserService` because the API has no user endpoints.
+- **`ApiService`** is an abstract class with `inject(HttpClient)`, the base URL from `environment.apiBaseUrl`, and protected typed `get`, `post` and `put` methods (the only verbs the API uses), plus `postWithProgress` (uploads) and `getBlob` (downloads). It encodes route segments and has no entity logic or error handling.
+- **`ClaimService`** covers list, status counts and exposure summary (see the caseload), details, status, financial assessment, approval and history; **`PaymentService`** covers payment history, recording (with a caller-supplied `Idempotency-Key`) and payment status changes. Every public method returns a typed `Observable<…Dto>`. **`DocumentService`** covers the document list, upload (multipart, with progress events) and download (as a `Blob`). There is no `UserService` because the API has no user endpoints.
 - **`errorInterceptor`** turns every `HttpErrorResponse` into an `ApiError` (`status`, the backend `code` as sent, `title`, `detail`, `fieldErrors`, `traceId`, `retryAfterSeconds`, `isNetworkError`) and rethrows it. It never shows a message itself; status `0` becomes a network error, and a body that is not ProblemDetails still produces an `ApiError` with a generic title.
 - **Models** follow the API's JSON exactly: camelCase properties, numeric enums with the backend values, dates as strings (`yyyy-MM-dd` for `DateOnly`), money as numbers, `rowVersion` as the backend's base64 string, optional values as `T | null`.
 
 ### Claims caseload (frontend)
 
-The first frontend feature (`/claims`, the landing page) is the adjuster's daily worklist. It uses `GET /api/v1/claims` and `GET /api/v1/claims/status-counts`. It makes no claim about markets: there is no market model, so the page describes the list as all motor and property claims.
+The first frontend feature (`/claims`, the landing page) is the adjuster's daily worklist. It uses `GET /api/v1/claims`, `GET /api/v1/claims/status-counts` and `GET /api/v1/claims/exposure-summary`. It makes no claim about markets: there is no market model, so the page describes the list as all motor and property claims.
 
 | Part | Behaviour |
 |---|---|
 | Overview cards | All claims; Awaiting triage (Submitted); Under review (UnderReview); Pending information (PendingInformation); Awaiting settlement (Approved, PartiallyApproved, PartiallySettled); Closed (Settled, Rejected). Every status belongs to exactly one stage. The counts come from one `GET /api/v1/claims/status-counts` request, so they cover the whole filtered dataset, not the visible page; grouped cards add real per-status counts. Counts follow the claim-number and incident-date filters but not the status filter, so every stage stays visible. The three single-status cards filter the list (back to page 1); the selected card is highlighted, marked `aria-pressed` and labelled "Filtering · select to clear", and selecting it again clears the filter. Grouped cards are not clickable because the API filters by one status. |
+| Outstanding exposure | Below the overview cards, one row per policy currency: open claims (every status except Settled and Rejected), their total estimated liability, and the approved-but-unpaid amount (approved amount minus completed payments, for Approved, PartiallyApproved and PartiallySettled claims). Each amount is formatted in its own currency with the `money` pipe; currencies are never added together. It comes from one `GET /api/v1/claims/exposure-summary` request on the same filters as the counts, and reloads only when the claim-number or date filters change. It has its own loading message, error message with "Retry exposure", and empty message ("No open claims match these filters"), so a failure never hides the counts or the list. |
 | Filters | Claim number search (contains, trimmed, at most 50 characters), status, incident date from/to. Applied automatically 300 ms after the last change; a "to" date before the "from" date is flagged and not applied. "Clear filters" resets them. |
 | Table | Focused on identifying claims and prioritising work: claim number and opened date, claimant, policy number and currency, incident date, adjuster, status badge (text plus colour; Settled is solid dark green so finished claims stand out), claimed amount and estimated liability (both in the policy's currency, which comes from `Policy.CurrencyCode` and is reliable), and a View link to `/claims/{claimId}`. Approved amount, repairer estimate, total paid and remaining approved balance are deliberately not in the caseload; they belong on the claim details page, and `GET /api/v1/claims/{claimId}` already returns them (`approvedAmount`, `repairerEstimateAmount`, `paymentSummary.settledAmount`, `paymentSummary.remainingAmount`). The list API still returns `approvedAmount`, unchanged. Amount columns are right-aligned with tabular digits and fixed widths; the name columns take the remaining width. Order is the API's fixed order, newest first. |
 | Money | The `money` pipe formats amounts with `Intl.NumberFormat` in the `currencyCode` returned for that claim (two decimals, locale grouping; for example `£4,200.00`, `A$18,500.00`, `SGD 3,100.00`). The authoritative currency is `Policy.CurrencyCode` (`CHAR(3) NOT NULL`), reached through `Claim.PolicyId` (`NOT NULL` foreign key); claims have no currency of their own. No currency is assumed: if the code is missing or not a valid ISO 4217 code, the amount is shown as a plain number. Missing names, policy number or currency show a dash (announced as "not available" to screen readers), and a neutral notice above the table counts the affected claims on the page. |
@@ -208,7 +266,8 @@ Design decisions:
 - **API extension (approved before coding).** The list returned only IDs for the adjuster, claimant and policy and no currency, so the table would have shown GUIDs and amounts with no currency across six markets. The list endpoint now also returns `adjusterName`, `claimantName`, `policyNumber` and `currencyCode` (see `GET /api/v1/claims`).
 - **Adjuster filter deferred (deliberate MVP scope decision).** The API supports `adjusterId`, but there is no endpoint that lists adjusters, and adding one (with a `UserService`) only for this filter was ruled out. The caseload shows every claim with the adjuster's name in the table; filtering by adjuster is left for when authentication provides "my caseload".
 - **Stage mapping.** Awaiting settlement includes PartiallySettled as well as Approved and PartiallyApproved, because a partly paid claim still has an approved amount outstanding and would otherwise belong to no stage.
-- **Counts from one aggregate request.** The first version had no aggregate endpoint and made eight parallel single-row list requests (one per status) whenever the claim-number or date filters changed. `GET /api/v1/claims/status-counts` replaced them with one `GROUP BY` query, so a page load is two API requests: the list and the counts. Counts are re-fetched only when the claim-number or date filters change, not on paging or a stage selection. No exposure totals are shown, because summing amounts would need a further endpoint.
+- **Counts from one aggregate request.** The first version had no aggregate endpoint and made eight parallel single-row list requests (one per status) whenever the claim-number or date filters changed. `GET /api/v1/claims/status-counts` replaced them with one `GROUP BY` query, so a page load is two API requests: the list and the counts. Counts are re-fetched only when the claim-number or date filters change, not on paging or a stage selection.
+- **Exposure by currency, never summed across currencies.** The brief asks what the system must know about outstanding liability exposure. The answer here is two figures per currency for the open claims: total estimated liability (what the open claims are expected to cost) and approved-but-unpaid (what has been committed but not yet paid). There is no exchange-rate data, so there is no single total in a reporting currency. A page load is now three API requests: the list, the counts and the exposure.
 - **State:** signals for what the template reads, RxJS (`switchMap`, `combineLatest`, `distinctUntilChanged`) for loading, so a newer query cancels an older request. No state library.
 
 ### Claim details (frontend)
@@ -373,21 +432,21 @@ catch
 
 ---
 
-## Planned Functional Modules
+## Functional Modules
 
-All modules below are **(Planned)** except claim listing, claim details, status updates, financial assessment and approval, payment tracking and claim history, whose backend APIs are implemented (see API Documentation). No frontend exists yet.
-
-| Module | Capability |
-|---|---|
-| **Claims dashboard** | Overview of the adjuster's workload |
-| **Claim listing** | Search, filtering and server-side pagination of claims. **Backend implemented:** `GET /api/v1/claims` |
-| **Claim details** | Full view of a single claim. **Backend implemented:** `GET /api/v1/claims/{claimId}` |
-| **Claim status updates** | Move a claim through the validated lifecycle below. **Backend implemented:** `POST /api/v1/claims/{claimId}/status` |
-| **Financial assessment and approval** | Record estimated liability and approve amounts. **Backend implemented:** `PUT /api/v1/claims/{claimId}/financial-assessment`, `POST /api/v1/claims/{claimId}/approval` |
-| **Payment tracking** | Record payments and derive settled and remaining amounts. **Backend implemented:** `POST` and `GET /api/v1/claims/{claimId}/payments` |
-| **Claim history** | Audit trail of meaningful business changes. **Backend implemented:** `GET /api/v1/claims/{claimId}/history` |
-| **Document management (basic)** | Upload and associate documents with a claim. **Implemented:** `POST`/`GET /api/v1/claims/{claimId}/documents`, `GET …/documents/{documentId}/download`, and the Documents section on claim details |
-| **Repairer communication tracking (basic)** | Record communication with partner repairers, scoped to a claim |
+| Module | Status | Backend | Frontend |
+|---|---|---|---|
+| **Caseload** (overview counts, filters, paginated list) | Built | `GET /api/v1/claims`, `GET /api/v1/claims/status-counts` | Caseload page (`/claims`) |
+| **Claim details** | Built | `GET /api/v1/claims/{claimId}` | Claim details page (`/claims/{claimId}`) |
+| **Claim status updates** (manual workflow moves) | Built | `POST …/status` | Update status action |
+| **Financial assessment and approval** | Built | `PUT …/financial-assessment`, `POST …/approval` | Edit assessment, Approve in full, Partially approve |
+| **Payment tracking** (record, complete or fail, settlement) | Built | `POST`/`GET …/payments`, `POST …/payments/{paymentId}/status` | Payments section |
+| **Claim history** | Built | `GET …/history` (also in claim details) | History timeline |
+| **Document management (basic)** | Built | `POST`/`GET …/documents`, `GET …/documents/{documentId}/download` | Documents section (upload, download) |
+| **Outstanding liability exposure** (per currency) | Built | `GET /api/v1/claims/exposure-summary` | Outstanding exposure card on the caseload |
+| **Repairer communication tracking** | Not built | — | — |
+| **Authentication and per-adjuster caseloads** | Not built (a configured development user stands in) | — | — |
+| **Markets and claim type (motor/property)** | Not built | — | — |
 
 ## Business Rules
 
@@ -484,9 +543,9 @@ Approval status and payment settlement status are separate concepts.
 
 Meaningful business changes are recorded in `ClaimHistory` with the action, previous value, new value, timestamp and acting user. Each claim update and its history entry are saved in the same transaction.
 
-### Planned cross-cutting design
+### Cross-cutting design
 
-- **Multi-market:** market is a first-class dimension on `Claim` (currency, locale, claim-type availability). Single schema with a `MarketId` discriminator plus row-level filtering; adjusters are scoped to the markets they are licensed for.
+- **Multi-market (not built):** the intended design is a market dimension on `Claim` (currency, locale, claim-type availability) in a single schema with a `MarketId` discriminator and row-level filtering, with adjusters scoped to the markets they are licensed for. Today only the policy's currency varies; see [Known Limitation: Multi-Market Support](#known-limitation-multi-market-support).
 - **No hard deletes:** claims are never deleted; `Rejected` and `Settled` are terminal statuses.
 - **Concurrency:** optimistic concurrency via `rowversion`.
 - **Error handling:** implemented, see Error handling under API Documentation.
@@ -508,7 +567,7 @@ Other simplifications:
 
 - **Document storage:** local disk outside any publicly served folder, with server-generated file names and validated file type, size and content (implemented; see the document endpoints).
 - **Real-time push:** none (no SignalR).
-- **Full i18n:** market config exists in the model, but the UI ships in English.
+- **Full i18n:** none; the UI is in English and there is no market configuration. Amounts use the policy's currency.
 
 ---
 
@@ -521,6 +580,7 @@ Other simplifications:
 | GET | `/health` | Database connectivity check (runs `SELECT 1;` with Dapper) | `200` when healthy, `503` when unhealthy |
 | GET | `/api/v1/claims` | Paged, filtered claim list, newest first | `200` page, `400` `ValidationProblemDetails` |
 | GET | `/api/v1/claims/status-counts` | Number of claims in each status for the list's filters (without status and paging), in one query | `200` counts, `400` `ValidationProblemDetails` |
+| GET | `/api/v1/claims/exposure-summary` | Outstanding liability exposure of the open claims for the same filters as the status counts, one entry per policy currency, in one query | `200` exposure, `400` `ValidationProblemDetails` |
 | GET | `/api/v1/claims/{claimId}` | One claim with claimant, adjuster, policy, payment summary, documents and history | `200` details, `400` invalid ID, `404` not found |
 | POST | `/api/v1/claims/{claimId}/status` | Manual workflow status transition (UnderReview, PendingInformation, Rejected), recorded in the claim history | `200` result, `400` invalid request or a status set by another workflow, `404` not found, `409` disallowed transition or concurrency conflict |
 | PUT | `/api/v1/claims/{claimId}/financial-assessment` | Replace estimated liability and repairer estimate (UnderReview, PendingInformation) | `200` assessment, `400`, `404`, `409` status not assessable, liability below approved amount, or concurrency conflict |
@@ -650,6 +710,37 @@ Counts the claims in each status that match the same filters as the list. Parame
 Every defined status is returned, in enum order, with `0` when none match, so the client never has to interpret a missing entry. `totalCount` equals the list's `totalCount` for the same filters.
 
 How it works: `ClaimService.GetStatusCountsAsync` validates the query, builds `ClaimListCriteria` without a status (the claim-number search is trimmed exactly as for the list) and calls `IClaimRepository.CountByStatusAsync`. That runs one parameterized query, `ClaimQueries.CountClaimsByStatus` (`SELECT Status, COUNT(*) … GROUP BY Status OPTION (RECOMPILE)`), using the same shared `WHERE` fragment and typed parameters as the list, with `@Status` always `NULL`. The service zero-fills the statuses the query did not return. The route is a literal segment, so ASP.NET Core matches it before `{claimId}`.
+
+### `GET /api/v1/claims/exposure-summary`
+
+Outstanding liability exposure of the open claims that match the filters, grouped by policy currency. Parameters are exactly those of `status-counts` (`adjusterId`, `incidentDateFrom`, `incidentDateTo`, `claimNumber`, validated by the same rules, so the same `400` responses); a `claimStatus` parameter is ignored.
+
+For each currency (from `Policy.CurrencyCode`):
+
+| Field | Meaning |
+|---|---|
+| `openClaimCount` | Claims in every status except Settled and Rejected |
+| `totalEstimatedLiability` | Sum of `EstimatedLiability` of those open claims |
+| `approvedUnpaidAmount` | `ApprovedAmount` minus Completed payments, summed over the Approved, PartiallyApproved and PartiallySettled claims. Pending and Failed payments do not reduce it; other open statuses contribute 0 even if an approved amount is stored |
+
+`200` response (from the demo data, no filters):
+
+```json
+{
+  "currencies": [
+    { "currencyCode": "AUD", "openClaimCount": 2, "totalEstimatedLiability": 23000.00, "approvedUnpaidAmount": 3000.00 },
+    { "currencyCode": "EUR", "openClaimCount": 1, "totalEstimatedLiability": 7000.00, "approvedUnpaidAmount": 0.00 },
+    { "currencyCode": "GBP", "openClaimCount": 2, "totalEstimatedLiability": 9200.00, "approvedUnpaidAmount": 5400.00 },
+    { "currencyCode": "INR", "openClaimCount": 1, "totalEstimatedLiability": 160000.00, "approvedUnpaidAmount": 0.00 },
+    { "currencyCode": "SGD", "openClaimCount": 2, "totalEstimatedLiability": 14900.00, "approvedUnpaidAmount": 0.00 },
+    { "currencyCode": "USD", "openClaimCount": 2, "totalEstimatedLiability": 62000.00, "approvedUnpaidAmount": 20000.00 }
+  ]
+}
+```
+
+Only currencies with at least one open claim are returned, ordered by currency code; with no open claims the list is empty. Amounts in different currencies are never added together.
+
+How it works: `ClaimService.GetExposureSummaryAsync` validates the query with the same validator as the status counts, builds the same `ClaimListCriteria` (no status, trimmed claim-number search) and calls `IClaimRepository.GetExposureByCurrencyAsync`. That runs one parameterized query, `ClaimQueries.ExposureByCurrency`: the open claims are filtered from `dbo.Claim` with the shared `WHERE` fragment (`@Status` `NULL`), joined to `dbo.Policy` for the currency, completed payments are summed per claim with `OUTER APPLY` (covered by `IX_ClaimPayment_ClaimId`, which includes `PaymentStatus` and `Amount`), and the result is grouped by currency. The status and payment-status values are sent as typed parameters from the enums, not written into the SQL. The route is a literal segment, matched before `{claimId}`.
 
 ### `GET /api/v1/claims/{claimId}`
 
@@ -954,11 +1045,11 @@ The request body is limited to 11 MB (10 MB plus 1 MB for the multipart framing)
 - If writing the file fails, no row is inserted. If inserting the row fails after the file was written, the service deletes the file and rethrows (the error handler then returns its usual `500`/`503`).
 - Repositories do no file I/O; the service orchestrates storage and the repository.
 
-### Planned contract
+### API conventions
 
 - REST over JSON, versioned at `/api/v1`.
-- Candidate resources still to build: repairer communication.
-- Status changes are a **transition command**, not a `PATCH` of a status field; the server validates legality. (Implemented.)
+- Not built yet: repairer communication resources.
+- Status changes are a **transition command**, not a `PATCH` of a status field; the server validates legality.
 - DTOs only; database entities are never exposed directly.
 - Status codes: `400` invalid request, `404` not found, `409` business rule or state conflict, `500` unexpected error.
 - Application services return `ServiceResult<T>`: a value, validation errors keyed by field, or a `ServiceError` (code, title, detail) for not found or conflict. They do not throw for expected outcomes. `ClaimsController` maps them to `200`/`400`/`404`/`409`.
@@ -992,9 +1083,9 @@ Not implemented (out of this task's scope): repairer communication, market refer
 
 ### Prerequisites
 
-- Windows (LocalDB is Windows-only)
+- Windows with SQL Server or LocalDB, **or** macOS / Linux with Docker (see [macOS and Linux: SQL Server in Docker](#macos-and-linux-sql-server-in-docker))
 - .NET SDK capable of targeting .NET 8 (verified with SDK 9.0.301)
-- SQL Server: a default instance on `localhost` (used by both `appsettings` files), or LocalDB (`MSSQLLocalDB`) with a connection-string override. Both use Windows authentication. The `ProtectYou` database is created by the setup script below.
+- SQL Server: on Windows, a default instance on `localhost` (used by both `appsettings` files) or LocalDB (`MSSQLLocalDB`) with a connection-string override, both with Windows authentication; on any platform, the Docker container below with a SQL login. The `ProtectYou` database is created by the setup script below.
 - `sqlcmd` (or SSMS / Azure Data Studio) to run the schema scripts.
 - Node.js 18.19+, 20.11+ or 22 (verified with Node 22.12.0 and npm 11.0.0). No global Angular CLI is needed: the project uses its own Angular 19 CLI through `npm` and `npx` (a newer global `ng` is ignored inside the project).
 - Chrome, for the frontend unit tests (Karma runs it headless).
@@ -1017,7 +1108,7 @@ Both committed values use Windows authentication and contain no credentials. Any
 
 ### Create the database (one file, with demo data)
 
-The quickest way for anyone to get a working database is the single setup script. It creates the `ProtectYou` database if it does not exist, creates every table (the same schema as `database/001`–`007`) and loads demo data:
+The quickest way for anyone to get a working database is the single setup script. It creates the `ProtectYou` database if it does not exist, creates every table (the same schema as `database/001`–`010`) and loads demo data:
 
 ```powershell
 sqlcmd -S localhost -E -C -b -i database\setup\ProtectYou_Setup.sql
@@ -1043,6 +1134,41 @@ Demo data: 3 adjusters, 6 claimants, 2 partner repairers, 8 policies in six mark
 Any claim: `POST …/status` with Approved, PartiallyApproved, PartiallySettled or Settled → `400`.
 
 Claim IDs follow the pattern `CA000000-0000-0000-0000-0000000000NN` (`NN` = the claim number's last two digits). Adjusters are `AD000000-0000-0000-0000-00000000000{1,2,3}`; `appsettings.Development.json` sets `DevelopmentUser:UserId` to the first (Priya Raman), so the status endpoint works with no extra setup. The demo data is for local development only; the integration tests never run it (they run only the top-level `database/*.sql` scripts). The numbered scripts remain the source of truth for the schema: a new numbered script must also be added to the setup script.
+
+### macOS and Linux: SQL Server in Docker
+
+LocalDB and Windows authentication are Windows-only. On macOS and Linux (or on Windows without a local instance), run SQL Server 2022 from `docker-compose.yml`:
+
+```bash
+cp .env.example .env     # then edit .env: set MSSQL_SA_PASSWORD (8+ characters, 3 of upper/lower/digit/symbol)
+docker compose up -d
+docker compose logs setup   # should end with the row counts of the demo data
+```
+
+- `sqlserver` is `mcr.microsoft.com/mssql/server:2022-latest` (Developer edition), published on host port **14333** (change it with `SQLSERVER_PORT` in `.env`) so it does not clash with a SQL Server already on 1433. Data is kept in the `protectyou-sqlserver` volume.
+- `setup` is a one-shot service: once SQL Server reports healthy it runs `database/setup/ProtectYou_Setup.sql` with the `sqlcmd` inside the image, then exits. Re-run it at any time with `docker compose run --rm setup` (the script is idempotent). Without the setup service, the same thing by hand: `docker compose exec sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -b -i /dev/stdin < database/setup/ProtectYou_Setup.sql`.
+- The password lives only in `.env`, which is git-ignored; `.env.example` holds a placeholder. Start from clean demo data with `docker compose down -v` (deletes the volume).
+
+**Point the API at the container** with an environment variable, never in `appsettings*.json` (a SQL login needs a password):
+
+```bash
+export ConnectionStrings__DefaultConnection="Server=localhost,14333;Database=ProtectYou;User Id=sa;Password=<your MSSQL_SA_PASSWORD>;TrustServerCertificate=True;"
+```
+
+(PowerShell: `$env:ConnectionStrings__DefaultConnection = "…"`.) The environment variable overrides both `appsettings` files. The `https` launch profile needs the .NET development certificate: run `dotnet dev-certs https --trust` once (on Linux, `--trust` is not supported by every distribution; use the `http` profile on port 5239 and change `target` in `src/ProtectYou.Web/proxy.conf.json` to `http://localhost:5239` if the certificate cannot be trusted).
+
+**Point the integration tests at the container** with a server connection string without a database:
+
+```bash
+export PROTECTYOU_TEST_SQLSERVER="Server=localhost,14333;User Id=sa;Password=<your MSSQL_SA_PASSWORD>;TrustServerCertificate=True;"
+dotnet test ProtectYou.sln
+```
+
+Each run creates and drops its own `ProtectYou_IntegrationTests_<guid>` database in the container; the `ProtectYou` database is not touched.
+
+**Apple Silicon:** Microsoft publishes the SQL Server Linux image for x64 only. `docker-compose.yml` pins `platform: linux/amd64`, so on an M-series Mac it runs under emulation: in Docker Desktop, enable *Use Rosetta for x86_64/amd64 emulation on Apple Silicon*. It is slower than native, and Microsoft does not support SQL Server under emulation; it is fine for this local demo, but it has **not** been tried on a Mac for this submission.
+
+**Verification status:** Docker is not installed on the machine this was written on, so `docker compose up` has **not** been run. The compose file was checked only as valid YAML; the setup script it runs is the one verified against LocalDB, and it contains no Windows paths.
 
 ### Create the schema only
 
@@ -1083,7 +1209,7 @@ dotnet test ProtectYou.sln --filter "Category!=Integration"
 dotnet run --project src/ProtectYou.API --launch-profile https
 ```
 
-Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`. Claim list: `GET /api/v1/claims?pageNumber=1&pageSize=10`. Claim details: `GET /api/v1/claims/{claimId}`. Status change: `POST /api/v1/claims/{claimId}/status`. Assessment, approval, payments and history: `PUT …/financial-assessment`, `POST …/approval`, `POST`/`GET …/payments`, `GET …/history` (try them on demo claim `CLM-2026-0005`, which is UnderReview with no approved amount). The acting adjuster is `DevelopmentUser:UserId` in `src/ProtectYou.API/appsettings.Development.json` (or the `DevelopmentUser__UserId` environment variable); it defaults to a demo-data adjuster, so with a database made by the setup script nothing needs changing. With your own data, set it to the `UserId` of an adjuster in your database, otherwise the call returns `400` for `ActingUserId`. Examples are in `src/ProtectYou.API/ProtectYou.API.http`. The endpoints need the schema (including script 007) in the configured database.
+Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`. Claim list: `GET /api/v1/claims?pageNumber=1&pageSize=10`. Claim details: `GET /api/v1/claims/{claimId}`. Status change: `POST /api/v1/claims/{claimId}/status`. Assessment, approval, payments and history: `PUT …/financial-assessment`, `POST …/approval`, `POST`/`GET …/payments`, `GET …/history` (try them on demo claim `CLM-2026-0005`, which is UnderReview with no approved amount). The acting adjuster is `DevelopmentUser:UserId` in `src/ProtectYou.API/appsettings.Development.json` (or the `DevelopmentUser__UserId` environment variable); it defaults to a demo-data adjuster, so with a database made by the setup script nothing needs changing. With your own data, set it to the `UserId` of an adjuster in your database, otherwise the call returns `400` for `ActingUserId`. Examples are in `src/ProtectYou.API/ProtectYou.API.http`. The endpoints need the full schema (scripts 001–010, or the setup script) in the configured database.
 
 ### Run the frontend
 
@@ -1104,9 +1230,8 @@ npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 
 ## Known Limitations
 
-> **Placeholder.** Will be expanded as implementation progresses.
+The ranked summary is in [Known gaps](#known-gaps). Out of scope for this submission and not built: repairer communication, authentication and per-adjuster caseloads, market modelling, claim type (motor/property), the adjuster filter, and sortable caseload columns. Detailed limitations of what is built:
 
-- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record, list and status change), history and documents (upload, list, download). There are no endpoints for repairer communication. The Angular frontend has the claims caseload and claim details with the status, assessment, approval and payment actions and the Documents section; there are no repairer screens.
 - The demo-data documents (setup script) have metadata but no files, so downloading them returns `404 DocumentFileMissing` and the page says so. Uploaded files download normally.
 - Documents cannot be deleted or replaced. The file write and the row insert are not one transaction: a failed insert deletes the file, but if the process stops between the two, an unreferenced file can remain (it is never listed or served).
 - Uploaded files are checked by extension, declared MIME type, size and file signature only; there is no virus scanning and no check that the whole file is a valid PDF or image. A browser that declares a non-standard type (for example `image/jpg`) is refused with a `400`.
@@ -1122,6 +1247,7 @@ npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 - `adjusterId` on `GET /api/v1/claims` is a client-supplied development filter, not authorization. Any caller can list every claim. See the endpoint documentation.
 - Claim details now need `ALLOW_SNAPSHOT_ISOLATION ON` (script 010); a database without it fails the details read with `500`. With it on, every write also stores row versions in tempdb (small at these volumes; not measured). The seven queries are still separate round trips.
 - The endpoints have been verified with automated tests against throwaway LocalDB databases (SQL Server integration tests and `WebApplicationFactory` tests). The AI has **not** exercised the assessment, approval and payment endpoints manually against the `ProtectYou` database.
+- Exposure is per currency only: there is no exchange-rate data, so no total in one reporting currency, and no market breakdown (there is no market model). The list, the counts and the exposure are three separate requests, so a claim changing between them can make them disagree briefly.
 - The claim list's sort order is fixed and cannot be changed by the client. `ClaimStatus` is serialized as a number, not a name.
 - `OPTION (RECOMPILE)` on the two claim-list queries trades a small compile cost per call for plans that fit the supplied filters. This has not been measured at volume.
 - The schema scripts, including 007–010, have been verified only against the throwaway integration-test databases (created from scratch and re-run). Applying 007–010 to an existing `ProtectYou` database has **not** been verified (see Create the schema only).
@@ -1131,20 +1257,16 @@ npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 - Random `Guid` (`NEWID`-style) clustered primary keys cause index fragmentation at scale. This is acceptable for the assessment's data volumes.
 - The `/health` endpoint has been verified as healthy against LocalDB in Development. The failure response (`503`) has not yet been observed against an unreachable server.
 - The test projects use the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
-- LocalDB-based setup is Windows-only.
+- LocalDB and Windows authentication are Windows-only; macOS and Linux use the Docker SQL Server (`docker-compose.yml`), which has not been run on this machine (Docker is not installed) and runs under emulation on Apple Silicon.
 - The API has no CORS policy. The Angular frontend reaches it through the Angular dev-server proxy in development (verified on 2026-12-13 with read-only `GET` calls through the proxy); serving the frontend from a different origin would need a CORS policy in the API. The production environment assumes the API is served on the same origin as the app.
 - An API process built before the list change returns no `claimantName`, `adjusterName`, `policyNumber` or `currencyCode`; the caseload then shows dashes, amounts without a currency and a notice, instead of guessing. **Rebuild and restart the API after pulling backend changes** (in Visual Studio: stop, then start, which rebuilds `bin\Debug`; or `dotnet run --project src/ProtectYou.API --launch-profile https`). Builds with `--artifacts-path` do not update `bin\Debug`.
 - `Policy.CurrencyCode` has no `CHECK` constraint, so the database accepts any three characters. Not changed (no schema change was requested); proposed: `CONSTRAINT CK_Policy_CurrencyCode CHECK (CurrencyCode LIKE '[A-Z][A-Z][A-Z]' COLLATE Latin1_General_BIN)` in a new numbered script plus the setup script. The frontend already treats a malformed code as missing.
-- Claims have no claim type (motor, property) in the schema or API, so neither the caseload nor claim details shows one. Adding it would need a column, a script and API fields.
 - Claims are not linked to a repairer, and the details API returns only user IDs for history actors and document uploaders. Claim details therefore names the claimant and adjuster but shows anyone else, including partner repairers, as "Other user (ID)". Returning names for these IDs from the details query would fix it.
 - The API serializes UTC timestamps without an offset. The frontend reads them as UTC (`apiTimestamp` pipe) on claim details; the caseload's "Opened" date still uses the plain date pipe, so near midnight it can show the neighbouring day. Serializing with a `Z` in the API would remove the need for the pipe.
 - "Back to claims" returns to the plain caseload, not to the filters and page the adjuster came from (the browser's Back button does keep them).
-- The caseload has no adjuster filter (deliberately deferred; see Claims caseload). Every caller sees every claim.
 - The caseload's counts and list are two separate requests (each its own query), so a claim changed between them can make them disagree briefly.
-- Caseload sorting is fixed (newest first) because the API does not accept a sort parameter.
 - The caseload was checked in a real browser (headless Chrome screenshots at 1440, 520 and 390 px wide, the latter rendered at Chrome's minimum of about 500 px) against an API built from this code and the `localhost` `ProtectYou` demo data, with read-only requests. There are no browser end-to-end tests.
-- `PaymentService` and `ClaimService` are unit-tested with `HttpTestingController` (URLs, methods, bodies, headers). The claim details actions, payments included, were also driven end to end in headless Chrome against the real API and a throwaway LocalDB copy of the demo data (2026-12-13); the user's `ProtectYou` database was not used. Their DTOs were written from the backend classes by hand, and nothing generates or checks them automatically against the API contract.
-
+- `PaymentService`, `ClaimService` and `DocumentService` are unit-tested with `HttpTestingController` (URLs, methods, bodies, headers). The claim details actions, payments included, were also driven end to end in headless Chrome against the real API and a throwaway LocalDB copy of the demo data (2026-12-13); the user's `ProtectYou` database was not used. Their DTOs were written from the backend classes by hand, and nothing generates or checks them automatically against the API contract.
 - A disabled "Mark completed" explains itself only through a tooltip (`title`), which keyboard and screen-reader users may not get; the API's message is shown if they could submit anyway.
 - On narrow screens the payments table scrolls sideways inside its section rather than reflowing.
 - Demo claim CLM-2026-0009 is seeded PartiallyApproved although 10,000 of its 30,000 has already been paid, so the first payment write of any kind recalculates it to PartiallySettled (correct backend behaviour on inconsistent seed data). CLM-2026-0008 has a similar quirk (Approved but fully paid). The seed data was not changed.
@@ -1161,7 +1283,7 @@ The current implementation does not claim to provide market-level data isolation
 
 Recorded because the brief is deliberately underspecified. These were inferred, not specified.
 
-- An adjuster works a caseload scoped to the markets they're licensed for; they do not see global claim volume.
+- An adjuster would work a caseload scoped to the markets they are licensed for. This is not built: with no authentication or market model, every user sees every claim.
 - Repairer communication is claim-scoped. There is no standalone inbox.
 - Documents are immutable once attached; corrections mean attaching a new version.
 - Claims are never deleted. `Rejected` and `Settled` are terminal statuses.

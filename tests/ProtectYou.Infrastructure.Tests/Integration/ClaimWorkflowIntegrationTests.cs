@@ -409,6 +409,10 @@ public sealed class ClaimWorkflowIntegrationTests : IAsyncLifetime
             ClaimListCriteria criteria, CancellationToken cancellationToken = default) =>
             inner.CountByStatusAsync(criteria, cancellationToken);
 
+        public Task<IReadOnlyList<CurrencyExposure>> GetExposureByCurrencyAsync(
+            ClaimListCriteria criteria, CancellationToken cancellationToken = default) =>
+            inner.GetExposureByCurrencyAsync(criteria, cancellationToken);
+
         public Task CreateAsync(Claim claim, CancellationToken cancellationToken = default) =>
             inner.CreateAsync(claim, cancellationToken);
     }

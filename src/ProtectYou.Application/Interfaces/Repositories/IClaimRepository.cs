@@ -47,6 +47,16 @@ public interface IClaimRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Sums the outstanding exposure of the open claims (every status except Settled and Rejected) matching the
+    /// filters of <paramref name="criteria"/>, grouped by policy currency, in one query.
+    /// <see cref="ClaimListCriteria.Status"/> and paging are ignored.
+    /// </summary>
+    /// <returns>One entry per currency with open claims, ordered by currency code; empty when none match.</returns>
+    Task<IReadOnlyList<CurrencyExposure>> GetExposureByCurrencyAsync(
+        ClaimListCriteria criteria,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Inserts the claim. A new <see cref="Claim.ClaimId"/> is generated when it is empty.
     /// <see cref="Claim.CreatedOn"/> (UTC) and <see cref="Claim.RowVersion"/> are set from the database.
     /// </summary>

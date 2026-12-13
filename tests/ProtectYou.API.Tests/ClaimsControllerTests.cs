@@ -247,6 +247,55 @@ public sealed class ClaimsControllerTests : IAsyncLifetime
         await AssertValidationProblemAsync(response, expectedField);
     }
 
+    [Fact]
+    public async Task ExposureSummary_Returns200_WithOneEntryPerCurrency()
+    {
+        Claim approved = await InsertClaimAsync(c =>
+        {
+            c.Status = ClaimStatus.Approved;
+            c.ApprovedAmount = 1_500m;
+        });
+        await InsertClaimAsync(c => c.Status = ClaimStatus.Rejected);
+        await _database.ExecuteAsync(
+            """
+            INSERT INTO dbo.ClaimPayment (PaymentId, ClaimId, Amount, PaymentStatus, PaymentDate)
+            VALUES (NEWID(), @ClaimId, 500, 2, SYSUTCDATETIME()), (NEWID(), @ClaimId, 300, 1, SYSUTCDATETIME());
+            """,
+            new { approved.ClaimId });
+
+        HttpResponseMessage response = await _client.GetAsync(
+            $"{ClaimsUrl}/exposure-summary?adjusterId={_parties.AdjusterId}&claimStatus=Rejected");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument body = await ReadJsonAsync(response);
+        JsonElement currency = Assert.Single(body.RootElement.GetProperty("currencies").EnumerateArray().ToArray());
+        Assert.Equal("GBP", currency.GetProperty("currencyCode").GetString());
+        Assert.Equal(1, currency.GetProperty("openClaimCount").GetInt32());
+        Assert.Equal(2_000m, currency.GetProperty("totalEstimatedLiability").GetDecimal());
+        Assert.Equal(1_000m, currency.GetProperty("approvedUnpaidAmount").GetDecimal());
+    }
+
+    [Fact]
+    public async Task ExposureSummary_NoOpenClaims_Returns200_WithAnEmptyList()
+    {
+        HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}/exposure-summary?adjusterId={_parties.AdjusterId}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument body = await ReadJsonAsync(response);
+        Assert.Empty(body.RootElement.GetProperty("currencies").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData("incidentDateFrom=2026-02-01&incidentDateTo=2026-01-01", "IncidentDateTo")]
+    [InlineData("adjusterId=00000000-0000-0000-0000-000000000000", "AdjusterId")]
+    [InlineData("incidentDateFrom=not-a-date", "IncidentDateFrom")]
+    public async Task ExposureSummary_InvalidParameter_Returns400ValidationProblem(string queryString, string expectedField)
+    {
+        HttpResponseMessage response = await _client.GetAsync($"{ClaimsUrl}/exposure-summary?{queryString}");
+
+        await AssertValidationProblemAsync(response, expectedField);
+    }
+
     /// <summary>Inserts a committed claim for this test's parties.</summary>
     private async Task<Claim> InsertClaimAsync(Action<Claim>? customise = null)
     {

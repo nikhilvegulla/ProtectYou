@@ -6,7 +6,7 @@ using ProtectYou.Core.Enums;
 namespace ProtectYou.Application.Tests.Fakes;
 
 /// <summary>
-/// Records <see cref="SearchAsync"/> and <see cref="CountByStatusAsync"/> calls; every other member is unused
+/// Records <see cref="SearchAsync"/>, <see cref="CountByStatusAsync"/> and <see cref="GetExposureByCurrencyAsync"/> calls; every other member is unused
 /// by the claim service.
 /// </summary>
 internal sealed class FakeClaimRepository : IClaimRepository
@@ -33,6 +33,18 @@ internal sealed class FakeClaimRepository : IClaimRepository
     {
         CountCalls.Add((criteria, cancellationToken));
         return Task.FromResult(CountResult);
+    }
+
+    public List<(ClaimListCriteria Criteria, CancellationToken CancellationToken)> ExposureCalls { get; } = [];
+
+    public IReadOnlyList<CurrencyExposure> ExposureResult { get; set; } = [];
+
+    public Task<IReadOnlyList<CurrencyExposure>> GetExposureByCurrencyAsync(
+        ClaimListCriteria criteria,
+        CancellationToken cancellationToken = default)
+    {
+        ExposureCalls.Add((criteria, cancellationToken));
+        return Task.FromResult(ExposureResult);
     }
 
     public Task<Claim?> GetByIdAsync(Guid claimId, CancellationToken cancellationToken = default) =>

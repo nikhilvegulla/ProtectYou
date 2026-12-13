@@ -193,6 +193,78 @@ public sealed class ClaimServiceTests
     }
 
     [Fact]
+    public async Task Exposure_ReturnsTheRepositoryFiguresPerCurrency()
+    {
+        CurrencyExposure[] expected =
+        [
+            new() { CurrencyCode = "EUR", OpenClaimCount = 2, TotalEstimatedLiability = 4_000m, ApprovedUnpaidAmount = 2_500m },
+            new() { CurrencyCode = "GBP", OpenClaimCount = 3, TotalEstimatedLiability = 6_000m, ApprovedUnpaidAmount = 1_800m }
+        ];
+        _repository.ExposureResult = expected;
+
+        ServiceResult<ClaimExposureSummary> result = await _service.GetExposureSummaryAsync(new ClaimStatusCountQuery());
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(expected, result.Value!.Currencies);
+    }
+
+    [Fact]
+    public async Task Exposure_NoOpenClaims_ReturnsAnEmptyList()
+    {
+        ServiceResult<ClaimExposureSummary> result = await _service.GetExposureSummaryAsync(new ClaimStatusCountQuery());
+
+        Assert.True(result.Succeeded);
+        Assert.Empty(result.Value!.Currencies);
+    }
+
+    [Fact]
+    public async Task Exposure_PassesTheSameFiltersAsStatusCounts_WithoutStatus()
+    {
+        Guid adjusterId = Guid.NewGuid();
+        using var cancellation = new CancellationTokenSource();
+
+        await _service.GetExposureSummaryAsync(
+            new ClaimStatusCountQuery
+            {
+                AdjusterId = adjusterId,
+                IncidentDateFrom = new DateOnly(2026, 1, 1),
+                IncidentDateTo = new DateOnly(2026, 6, 30),
+                ClaimNumber = "  CLM-1  "
+            },
+            cancellation.Token);
+
+        (ClaimListCriteria criteria, CancellationToken token) = Assert.Single(_repository.ExposureCalls);
+        Assert.Equal(adjusterId, criteria.AdjusterId);
+        Assert.Null(criteria.Status);
+        Assert.Equal(new DateOnly(2026, 1, 1), criteria.IncidentDateFrom);
+        Assert.Equal(new DateOnly(2026, 6, 30), criteria.IncidentDateTo);
+        Assert.Equal("CLM-1", criteria.ClaimNumberSearch);
+        Assert.Equal(cancellation.Token, token);
+        Assert.Empty(_repository.CountCalls);
+        Assert.Empty(_repository.SearchCalls);
+    }
+
+    [Fact]
+    public async Task Exposure_InvalidQuery_ReturnsErrors_AndDoesNotQueryTheRepository()
+    {
+        ServiceResult<ClaimExposureSummary> result = await _service.GetExposureSummaryAsync(new ClaimStatusCountQuery
+        {
+            IncidentDateFrom = new DateOnly(2026, 2, 1),
+            IncidentDateTo = new DateOnly(2026, 1, 1)
+        });
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(nameof(ClaimListQuery.IncidentDateTo), result.ValidationErrors.Keys);
+        Assert.Empty(_repository.ExposureCalls);
+    }
+
+    [Fact]
+    public async Task Exposure_NullQuery_Throws()
+    {
+        await Assert.ThrowsAsync<ArgumentNullException>(() => _service.GetExposureSummaryAsync(null!));
+    }
+
+    [Fact]
     public async Task NullQuery_Throws()
     {
         await Assert.ThrowsAsync<ArgumentNullException>(() => _service.GetClaimsAsync(null!));

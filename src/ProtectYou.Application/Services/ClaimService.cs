@@ -48,13 +48,7 @@ public sealed class ClaimService : IClaimService
             return ServiceResult<ClaimStatusCounts>.Invalid(errors);
         }
 
-        var criteria = new ClaimListCriteria
-        {
-            AdjusterId = query.AdjusterId,
-            IncidentDateFrom = query.IncidentDateFrom,
-            IncidentDateTo = query.IncidentDateTo,
-            ClaimNumberSearch = NormaliseClaimNumberSearch(query.ClaimNumber)
-        };
+        ClaimListCriteria criteria = ToSummaryCriteria(query);
 
         IReadOnlyDictionary<ClaimStatus, int> counts =
             await _claimRepository.CountByStatusAsync(criteria, cancellationToken);
@@ -75,6 +69,34 @@ public sealed class ClaimService : IClaimService
             Counts = perStatus
         });
     }
+
+    public async Task<ServiceResult<ClaimExposureSummary>> GetExposureSummaryAsync(
+        ClaimStatusCountQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        IReadOnlyDictionary<string, string[]> errors = _claimListQueryValidator.Validate(query);
+
+        if (errors.Count > 0)
+        {
+            return ServiceResult<ClaimExposureSummary>.Invalid(errors);
+        }
+
+        IReadOnlyList<CurrencyExposure> currencies =
+            await _claimRepository.GetExposureByCurrencyAsync(ToSummaryCriteria(query), cancellationToken);
+
+        return ServiceResult<ClaimExposureSummary>.Success(new ClaimExposureSummary { Currencies = currencies });
+    }
+
+    /// <summary>The list filters without status and paging, shared by the status counts and the exposure summary.</summary>
+    private static ClaimListCriteria ToSummaryCriteria(ClaimStatusCountQuery query) => new()
+    {
+        AdjusterId = query.AdjusterId,
+        IncidentDateFrom = query.IncidentDateFrom,
+        IncidentDateTo = query.IncidentDateTo,
+        ClaimNumberSearch = NormaliseClaimNumberSearch(query.ClaimNumber)
+    };
 
     private static ClaimListCriteria ToCriteria(ClaimListQuery query) => new()
     {

@@ -151,6 +151,39 @@ public sealed class RepositoryParameterTests
         Assert.DoesNotContain(command.Parameters, parameter => parameter.Name is "Offset" or "PageSize");
     }
 
+    [Fact]
+    public async Task ClaimRepository_ExposureByCurrency_SendsTypedFilters_AndTheStatusValues()
+    {
+        var factory = new FakeConnectionFactory();
+        await using var dbContext = new ProtectYouDbContext(factory);
+        Guid adjusterId = Guid.NewGuid();
+
+        IReadOnlyList<CurrencyExposure> exposure = await new ClaimRepository(dbContext, TestMappers.Mapper)
+            .GetExposureByCurrencyAsync(new ClaimListCriteria
+            {
+                AdjusterId = adjusterId,
+                Status = ClaimStatus.Approved,
+                IncidentDateFrom = new DateOnly(2026, 1, 1),
+                ClaimNumberSearch = "CLM"
+            });
+
+        Assert.Empty(exposure);
+        RecordedCommand command = Assert.Single(Assert.Single(factory.CreatedConnections).RecordedCommands);
+        Assert.Contains("GROUP BY policy.CurrencyCode", command.CommandText);
+        AssertParameter(command, "AdjusterId", DbType.Guid, adjusterId);
+        AssertParameter(command, "Status", DbType.Int16, null);
+        AssertParameter(command, "IncidentDateFrom", DbType.Date, new DateOnly(2026, 1, 1));
+        AssertParameter(command, "IncidentDateTo", DbType.Date, null);
+        AssertParameter(command, "ClaimNumberPattern", DbType.String, "%CLM%");
+        AssertParameter(command, "Settled", DbType.Int16, (short)ClaimStatus.Settled);
+        AssertParameter(command, "Rejected", DbType.Int16, (short)ClaimStatus.Rejected);
+        AssertParameter(command, "Approved", DbType.Int16, (short)ClaimStatus.Approved);
+        AssertParameter(command, "PartiallyApproved", DbType.Int16, (short)ClaimStatus.PartiallyApproved);
+        AssertParameter(command, "PartiallySettled", DbType.Int16, (short)ClaimStatus.PartiallySettled);
+        AssertParameter(command, "Completed", DbType.Int16, (short)PaymentStatus.Completed);
+        Assert.DoesNotContain(command.Parameters, parameter => parameter.Name is "Offset" or "PageSize");
+    }
+
     [Theory]
     [InlineData("CLM-1", "%CLM-1%")]
     [InlineData("50%", @"%50\%%")]

@@ -1,0 +1,46 @@
+<section class="exposure" aria-labelledby="caseload-exposure-heading" [attr.aria-busy]="loading()">
+  <div class="exposure-header">
+    <h2 id="caseload-exposure-heading">Outstanding exposure</h2>
+    <p class="exposure-note">
+      Open claims (not settled or rejected) matching the search and incident dates, by policy currency. Currencies are
+      never added together.
+    </p>
+  </div>
+
+  @if (failed()) {
+    <div class="exposure-message exposure-message--error" role="alert">
+      <span>The exposure figures could not be loaded.</span>
+      <button type="button" class="button button--secondary button--small" (click)="retry.emit()">Retry exposure</button>
+    </div>
+  } @else if (currencies() !== null) {
+    @if (rows().length > 0) {
+      <div class="table-scroll">
+        <table>
+          <caption class="visually-hidden">Outstanding exposure by currency</caption>
+          <thead>
+            <tr>
+              <th scope="col">Currency</th>
+              <th scope="col" class="number">Open claims</th>
+              <th scope="col" class="number">Estimated liability</th>
+              <th scope="col" class="number">Approved, unpaid</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of rows(); track row.currencyCode) {
+              <tr>
+                <th scope="row">{{ row.currencyCode }}</th>
+                <td class="number">{{ row.openClaimCount }}</td>
+                <td class="number">{{ row.totalEstimatedLiability | money: row.currencyCode }}</td>
+                <td class="number">{{ row.approvedUnpaidAmount | money: row.currencyCode }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <p class="exposure-message">No open claims match these filters, so there is no outstanding exposure.</p>
+    }
+  } @else {
+    <p class="exposure-message" data-testid="exposure-loading">Loading exposure&hellip;</p>
+  }
+</section>

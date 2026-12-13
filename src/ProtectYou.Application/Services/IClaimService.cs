@@ -20,4 +20,12 @@ public interface IClaimService
     Task<ServiceResult<ClaimStatusCounts>> GetStatusCountsAsync(
         ClaimStatusCountQuery query,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Outstanding liability exposure of the open claims matching the query, one entry per policy currency.
+    /// </summary>
+    /// <returns>The exposure by currency (empty when no open claims match), or validation errors.</returns>
+    Task<ServiceResult<ClaimExposureSummary>> GetExposureSummaryAsync(
+        ClaimStatusCountQuery query,
+        CancellationToken cancellationToken = default);
 }

@@ -41,8 +41,8 @@ internal static class ClaimQueries
         """;
 
     /// <summary>
-    /// Optional filters shared by <see cref="CountClaims"/>, <see cref="CountClaimsByStatus"/> and
-    /// <see cref="SearchClaims"/>; a NULL
+    /// Optional filters shared by <see cref="CountClaims"/>, <see cref="CountClaimsByStatus"/>,
+    /// <see cref="ExposureByCurrency"/> and <see cref="SearchClaims"/>; a NULL
     /// parameter disables its filter. @ClaimNumberPattern must already be LIKE-escaped with '\'.
     /// </summary>
     private const string SearchFilter = """
@@ -68,6 +68,34 @@ internal static class ClaimQueries
         FROM dbo.Claim
         {SearchFilter}
         GROUP BY Status
+        OPTION (RECOMPILE);
+        """;
+
+    // Open claims (not Settled or Rejected) are filtered from dbo.Claim alone with the shared filter (@Status NULL),
+    // then joined to their policy for the currency. Completed payments are summed per claim; pending and failed
+    // payments do not reduce the approved-but-unpaid amount. Grouped by currency: amounts are never summed across currencies.
+    public const string ExposureByCurrency = $"""
+        SELECT policy.CurrencyCode,
+               COUNT(*) AS OpenClaimCount,
+               SUM(open_claim.EstimatedLiability) AS TotalEstimatedLiability,
+               SUM(CASE WHEN open_claim.Status IN (@Approved, @PartiallyApproved, @PartiallySettled)
+                        THEN COALESCE(open_claim.ApprovedAmount, 0) - COALESCE(paid.CompletedAmount, 0)
+                        ELSE 0 END) AS ApprovedUnpaidAmount
+        FROM (
+            SELECT ClaimId, Status, PolicyId, EstimatedLiability, ApprovedAmount
+            FROM dbo.Claim
+            {SearchFilter}
+              AND Status NOT IN (@Settled, @Rejected)
+        ) AS open_claim
+        INNER JOIN dbo.Policy AS policy ON policy.PolicyId = open_claim.PolicyId
+        OUTER APPLY (
+            SELECT SUM(payment.Amount) AS CompletedAmount
+            FROM dbo.ClaimPayment AS payment
+            WHERE payment.ClaimId = open_claim.ClaimId
+              AND payment.PaymentStatus = @Completed
+        ) AS paid
+        GROUP BY policy.CurrencyCode
+        ORDER BY policy.CurrencyCode
         OPTION (RECOMPILE);
         """;
 

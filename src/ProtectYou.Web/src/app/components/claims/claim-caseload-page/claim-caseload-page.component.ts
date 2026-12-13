@@ -12,6 +12,7 @@ import {
   hasCaseloadFilters,
   sameCaseloadFilters
 } from '../../../models/claim/claim-caseload-query.model';
+import { ClaimExposureSummaryDto } from '../../../models/claim/claim-exposure-summary.dto';
 import { ClaimListItemDto } from '../../../models/claim/claim-list-item.dto';
 import { ClaimStatusCounts } from '../../../models/claim/claim-status-counts.model';
 import { ClaimStatus, isClaimStatus } from '../../../models/claim/claim-status.enum';
@@ -22,6 +23,7 @@ import {
   CLAIM_NUMBER_MAX_LENGTH,
   ClaimCaseloadFiltersComponent
 } from '../claim-caseload-filters/claim-caseload-filters.component';
+import { ClaimCaseloadExposureComponent } from '../claim-caseload-exposure/claim-caseload-exposure.component';
 import { ClaimCaseloadPaginationComponent } from '../claim-caseload-pagination/claim-caseload-pagination.component';
 import { ClaimCaseloadSummaryComponent } from '../claim-caseload-summary/claim-caseload-summary.component';
 import { ClaimCaseloadTableComponent } from '../claim-caseload-table/claim-caseload-table.component';
@@ -38,6 +40,7 @@ const SKELETON_ROWS: readonly number[] = [1, 2, 3, 4, 5, 6];
   selector: 'app-claim-caseload-page',
   imports: [
     ClaimCaseloadSummaryComponent,
+    ClaimCaseloadExposureComponent,
     ClaimCaseloadFiltersComponent,
     ClaimCaseloadTableComponent,
     ClaimCaseloadPaginationComponent
@@ -52,6 +55,7 @@ export class ClaimCaseloadPageComponent {
   private readonly router = inject(Router);
   private readonly reloadClaims$ = new Subject<void>();
   private readonly reloadCounts$ = new Subject<void>();
+  private readonly reloadExposure$ = new Subject<void>();
 
   private readonly query$: Observable<ClaimCaseloadQuery> = this.route.queryParamMap.pipe(
     map(readQuery),
@@ -71,15 +75,25 @@ export class ClaimCaseloadPageComponent {
     { initialValue: LOADING }
   );
 
+  /** The filters the summaries use: no status filter and no paging, so they change only with search and dates. */
+  private readonly summaryFilters$: Observable<ClaimCaseloadFilters> = this.query$.pipe(
+    map((query): ClaimCaseloadFilters => ({ ...toFilters(query), claimStatus: null })),
+    distinctUntilChanged(sameCaseloadFilters)
+  );
+
   /** Counts by status. They ignore the status filter and paging, so they reload only when the other filters change. */
   protected readonly countsState: Signal<LoadState<ClaimStatusCounts>> = toSignal(
-    combineLatest([
-      this.query$.pipe(
-        map((query): ClaimCaseloadFilters => ({ ...toFilters(query), claimStatus: null })),
-        distinctUntilChanged(sameCaseloadFilters)
-      ),
-      this.reloadCounts$.pipe(startWith(undefined))
-    ]).pipe(switchMap(([filters]) => this.load(this.claimService.getStatusCounts(filters)))),
+    combineLatest([this.summaryFilters$, this.reloadCounts$.pipe(startWith(undefined))]).pipe(
+      switchMap(([filters]) => this.load(this.claimService.getStatusCounts(filters)))
+    ),
+    { initialValue: LOADING }
+  );
+
+  /** Exposure by currency, on the same filters and reload rule as the counts, with its own retry. */
+  protected readonly exposureState: Signal<LoadState<ClaimExposureSummaryDto>> = toSignal(
+    combineLatest([this.summaryFilters$, this.reloadExposure$.pipe(startWith(undefined))]).pipe(
+      switchMap(([filters]) => this.load(this.claimService.getExposureSummary(filters)))
+    ),
     { initialValue: LOADING }
   );
 
@@ -142,6 +156,10 @@ export class ClaimCaseloadPageComponent {
 
   protected retryCounts(): void {
     this.reloadCounts$.next();
+  }
+
+  protected retryExposure(): void {
+    this.reloadExposure$.next();
   }
 
   private load<TData>(request: Observable<TData>): Observable<LoadState<TData>> {

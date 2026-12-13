@@ -79,11 +79,23 @@ describe('ClaimCaseloadPageComponent', () => {
     return http.match((r) => r.url === `${LIST_URL}/status-counts`);
   }
 
+  /** Pending `exposure-summary` requests (one per load). */
+  function exposureRequests(): TestRequest[] {
+    return http.match((r) => r.url === `${LIST_URL}/exposure-summary`);
+  }
+
+  /**
+   * Answers the pending summary requests: the status counts with the given values, and the exposure (loaded on
+   * the same filters) with no open claims unless a test answers it itself first.
+   */
   function flushCounts(counts: Partial<Record<ClaimStatus, number>> = {}): TestRequest[] {
     const requests = countRequests();
     const entries = CLAIM_STATUSES.map((status) => ({ status, count: counts[status] ?? 0 }));
     for (const request of requests) {
       request.flush({ totalCount: entries.reduce((sum, entry) => sum + entry.count, 0), counts: entries });
+    }
+    for (const request of exposureRequests()) {
+      request.flush({ currencies: [] });
     }
     return requests;
   }
@@ -168,11 +180,52 @@ describe('ClaimCaseloadPageComponent', () => {
     open('/claims?claimStatus=2&pageNumber=2&claimNumber=CLM');
     listRequest().flush(page([], 0, 2));
 
+    const exposure = exposureRequests();
+    expect(exposure.length).toBe(1);
+    expect(exposure[0].request.params.keys()).toEqual(['claimNumber']);
+    expect(exposure[0].request.params.get('claimNumber')).toBe('CLM');
+    exposure[0].flush({ currencies: [] });
+
     const counts = flushCounts();
     expect(counts.length).toBe(1);
     expect(counts[0].request.params.keys()).toEqual(['claimNumber']);
     expect(counts[0].request.params.get('claimNumber')).toBe('CLM');
     render();
+  }));
+
+  it('shows the exposure per currency, and an exposure failure never hides the claims', fakeAsync(() => {
+    let element = open('/claims');
+    expect(element.querySelector('[data-testid="exposure-loading"]')).not.toBeNull();
+    listRequest().flush(page([claim(1)], 1));
+    exposureRequests()[0].flush(
+      { title: 'An unexpected error occurred.', status: 500 },
+      { status: 500, statusText: 'Internal Server Error' }
+    );
+    flushCounts();
+    element = render();
+
+    expect(element.querySelectorAll('app-claim-caseload-table tbody tr').length).toBe(1);
+    const exposure = element.querySelector('app-claim-caseload-exposure');
+    expect(exposure?.querySelector('[role="alert"]')?.textContent).toContain('could not be loaded');
+
+    clickButton(element, 'Retry exposure');
+    tick();
+    const retried = exposureRequests();
+    expect(retried.length).toBe(1);
+    expect(countRequests().length).toBe(0);
+    retried[0].flush({
+      currencies: [
+        { currencyCode: 'EUR', openClaimCount: 2, totalEstimatedLiability: 4000, approvedUnpaidAmount: 2500 },
+        { currencyCode: 'GBP', openClaimCount: 3, totalEstimatedLiability: 6000, approvedUnpaidAmount: 1800 }
+      ]
+    });
+    element = render();
+
+    const rows = Array.from(element.querySelectorAll('app-claim-caseload-exposure tbody tr')).map((row) => row.textContent ?? '');
+    expect(rows.length).toBe(2);
+    expect(rows[0]).toContain('€4,000.00');
+    expect(rows[1]).toContain('£1,800.00');
+    expect(element.querySelectorAll('app-claim-caseload-table tbody tr').length).toBe(1);
   }));
 
   it('explains an empty caseload and an empty filtered result differently', fakeAsync(() => {
@@ -209,8 +262,9 @@ describe('ClaimCaseloadPageComponent', () => {
     expect(element.querySelector('[data-testid="claims-loading"]')).not.toBeNull();
     listRequest().flush(page([claim(1)], 1));
     element = render();
-    expect(element.querySelectorAll('tbody tr').length).toBe(1);
+    expect(element.querySelectorAll('app-claim-caseload-table tbody tr').length).toBe(1);
     expect(countRequests().length).toBe(0);
+    expect(exposureRequests().length).toBe(0);
   }));
 
   it('searches by claim number from page 1 and keeps the search in the URL', fakeAsync(() => {
@@ -304,6 +358,7 @@ describe('ClaimCaseloadPageComponent', () => {
     const next = listRequest();
     expect(next.request.params.get('pageNumber')).toBe('2');
     expect(countRequests().length).toBe(0);
+    expect(exposureRequests().length).toBe(0);
     next.flush(page([claim(2)], 60, 2));
     element = render();
     expect(element.querySelector('.page-indicator')?.textContent).toBe('Page 2 of 3');

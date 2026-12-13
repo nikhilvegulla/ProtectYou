@@ -72,6 +72,24 @@ public sealed class ClaimsController : ControllerBase
         return result.Succeeded ? Ok(result.Value) : ToErrorResult(result);
     }
 
+    /// <summary>
+    /// Outstanding liability exposure of the open claims matching the same filters as the status counts,
+    /// one entry per policy currency.
+    /// </summary>
+    /// <remarks>The literal route segment takes precedence over <c>{claimId}</c>.</remarks>
+    [HttpGet("exposure-summary")]
+    [ProducesResponseType(typeof(ClaimExposureSummary), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<ClaimExposureSummary>> GetExposureSummaryAsync(
+        [FromQuery] ClaimStatusCountQuery query,
+        CancellationToken cancellationToken)
+    {
+        ServiceResult<ClaimExposureSummary> result =
+            await _claimService.GetExposureSummaryAsync(query, cancellationToken);
+
+        return result.Succeeded ? Ok(result.Value) : ToErrorResult(result);
+    }
+
     /// <summary>Returns one claim with its parties, policy, payment summary, documents and history.</summary>
     /// <remarks>
     /// The route has no <c>:guid</c> constraint on purpose: a malformed ID is a 400 (model binding),

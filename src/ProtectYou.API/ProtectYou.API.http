@@ -14,6 +14,12 @@ Accept: application/json
 
 ###
 
+# Outstanding exposure of the open claims, one entry per policy currency. Same filters as status-counts.
+GET {{ProtectYou.API_HostAddress}}/api/v1/claims/exposure-summary?incidentDateFrom=2026-01-01&incidentDateTo=2026-12-31
+Accept: application/json
+
+###
+
 GET {{ProtectYou.API_HostAddress}}/api/v1/claims/{{claimId}}
 Accept: application/json
 

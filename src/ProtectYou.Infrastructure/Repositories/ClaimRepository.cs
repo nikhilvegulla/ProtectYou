@@ -105,6 +105,32 @@ public sealed class ClaimRepository : IClaimRepository
         return rows.ToDictionary(row => (ClaimStatus)row.Status, row => row.ClaimCount);
     }
 
+    public async Task<IReadOnlyList<CurrencyExposure>> GetExposureByCurrencyAsync(
+        ClaimListCriteria criteria,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(criteria);
+
+        DynamicParameters parameters = CreateFilterParameters(criteria, status: null);
+        parameters.Add("Settled", (short)ClaimStatus.Settled, DbType.Int16);
+        parameters.Add("Rejected", (short)ClaimStatus.Rejected, DbType.Int16);
+        parameters.Add("Approved", (short)ClaimStatus.Approved, DbType.Int16);
+        parameters.Add("PartiallyApproved", (short)ClaimStatus.PartiallyApproved, DbType.Int16);
+        parameters.Add("PartiallySettled", (short)ClaimStatus.PartiallySettled, DbType.Int16);
+        parameters.Add("Completed", (short)PaymentStatus.Completed, DbType.Int16);
+
+        IReadOnlyList<DbCurrencyExposure> rows = await _dbContext.QueryAsync<DbCurrencyExposure>(
+            ClaimQueries.ExposureByCurrency, parameters, cancellationToken);
+
+        return rows.Select(row => new CurrencyExposure
+        {
+            CurrencyCode = row.CurrencyCode,
+            OpenClaimCount = row.OpenClaimCount,
+            TotalEstimatedLiability = row.TotalEstimatedLiability,
+            ApprovedUnpaidAmount = row.ApprovedUnpaidAmount
+        }).ToList();
+    }
+
     /// <summary>
     /// Builds a LIKE "contains" pattern that matches <paramref name="value"/> literally, for use with
     /// <c>ESCAPE '\'</c>. The escape character itself is escaped first.

@@ -21,6 +21,24 @@ describe('ClaimService', () => {
 
   afterEach(() => http.verify());
 
+  it('loads the exposure summary with only the filters that have a value', () => {
+    let summary: unknown;
+    service
+      .getExposureSummary({ claimNumber: 'CLM', incidentDateFrom: null, incidentDateTo: '2026-12-31', adjusterId: null })
+      .subscribe((value) => (summary = value));
+
+    const request = http.expectOne((r) => r.url === '/api/v1/claims/exposure-summary');
+    expect(request.request.method).toBe('GET');
+    expect(request.request.params.keys().sort()).toEqual(['claimNumber', 'incidentDateTo']);
+    expect(request.request.params.get('incidentDateTo')).toBe('2026-12-31');
+    const body = {
+      currencies: [{ currencyCode: 'GBP', openClaimCount: 3, totalEstimatedLiability: 6000, approvedUnpaidAmount: 1800 }]
+    };
+    request.flush(body);
+
+    expect(summary).toEqual(body);
+  });
+
   it('lists claims with only the filters that have a value', () => {
     service
       .getClaims({ claimStatus: ClaimStatus.UnderReview, claimNumber: '', adjusterId: null, pageNumber: 2, pageSize: 20 })

@@ -5,6 +5,7 @@ import { map, Observable } from 'rxjs';
 import { ApproveClaimRequestDto } from '../models/claim/approve-claim-request.dto';
 import { ClaimApprovalResultDto } from '../models/claim/claim-approval-result.dto';
 import { ClaimDetailsDto } from '../models/claim/claim-details.dto';
+import { ClaimExposureSummaryDto } from '../models/claim/claim-exposure-summary.dto';
 import { ClaimFinancialAssessmentResultDto } from '../models/claim/claim-financial-assessment-result.dto';
 import { ClaimHistoryItemDto } from '../models/claim/claim-history-item.dto';
 import { ClaimListItemDto } from '../models/claim/claim-list-item.dto';
@@ -29,7 +30,7 @@ const NO_CLAIMS: ClaimStatusCounts = {
   [ClaimStatus.Settled]: 0
 };
 
-/** Claim endpoints under `/api/v1/claims`: list, details, status, financial assessment, approval and history. */
+/** Claim endpoints under `/api/v1/claims`: list, counts, exposure, details, status, financial assessment, approval and history. */
 @Injectable({ providedIn: 'root' })
 export class ClaimService extends ApiService {
   private readonly resource = 'claims';
@@ -51,6 +52,11 @@ export class ClaimService extends ApiService {
         )
       )
     );
+  }
+
+  /** Outstanding liability exposure of the open claims for the given filters, one entry per currency. */
+  getExposureSummary(filters: ClaimStatusCountQueryDto): Observable<ClaimExposureSummaryDto> {
+    return this.get<ClaimExposureSummaryDto>(`${this.resource}/exposure-summary`, this.toParams(filters));
   }
 
   getClaimById(claimId: string): Observable<ClaimDetailsDto> {

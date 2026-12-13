@@ -14,6 +14,8 @@
   (retry)="retryCounts()"
 />
 
+<app-claim-caseload-exposure [state]="exposureState()" (retry)="retryExposure()" />
+
 <section class="panel" aria-labelledby="caseload-claims-heading">
   <div class="panel-header">
     <h2 id="caseload-claims-heading">Claims</h2>

@@ -124,7 +124,7 @@ public sealed class SqlServerDatabaseFixture : IAsyncLifetime
         return userId;
     }
 
-    public async Task<Guid> InsertPolicyAsync(Guid userId, decimal coverageAmount = 10_000m)
+    public async Task<Guid> InsertPolicyAsync(Guid userId, decimal coverageAmount = 10_000m, string currencyCode = "GBP")
     {
         Guid policyId = Guid.NewGuid();
 
@@ -132,7 +132,7 @@ public sealed class SqlServerDatabaseFixture : IAsyncLifetime
         await connection.ExecuteAsync(
             """
             INSERT INTO dbo.Policy (PolicyId, StartDate, UserId, PolicyNumber, PolicyName, CoverageAmount, EndDate, CurrencyCode, PolicyStatus)
-            VALUES (@PolicyId, '2026-01-01', @UserId, @PolicyNumber, N'Motor Comprehensive', @CoverageAmount, '2026-12-31', 'GBP', @PolicyStatus);
+            VALUES (@PolicyId, '2026-01-01', @UserId, @PolicyNumber, N'Motor Comprehensive', @CoverageAmount, '2026-12-31', @CurrencyCode, @PolicyStatus);
             """,
             new
             {
@@ -140,6 +140,7 @@ public sealed class SqlServerDatabaseFixture : IAsyncLifetime
                 UserId = userId,
                 PolicyNumber = $"POL-{policyId:N}",
                 CoverageAmount = coverageAmount,
+                CurrencyCode = currencyCode,
                 PolicyStatus = PolicyStatus.Active
             });
 
