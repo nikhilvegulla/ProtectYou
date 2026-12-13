@@ -892,6 +892,14 @@ Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:52
 - The test projects use the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
 - LocalDB-based setup is Windows-only.
 
+### Known Limitation: Multi-Market Support
+
+The assessment describes ProtectYou as operating across six markets. The current MVP uses a single shared claims schema without explicit market-level modelling.
+
+Market-specific configuration, filtering, currency handling and access restrictions are deferred to a future iteration.
+
+The current implementation does not claim to provide market-level data isolation or authorization. These capabilities would require an explicit market model and corresponding business rules.
+
 ## Assumptions
 
 Recorded because the brief is deliberately underspecified. These were inferred, not specified.
