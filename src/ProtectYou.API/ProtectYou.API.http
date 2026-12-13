@@ -4,3 +4,101 @@ GET {{ProtectYou.API_HostAddress}}/health
 Accept: application/json
 
 ###
+
+# IDs from the demo data (database/setup/ProtectYou_Setup.sql): CLM-2026-0001 and the second adjuster.
+@claimId = CA000000-0000-0000-0000-000000000001
+@adjusterId = AD000000-0000-0000-0000-000000000002
+
+GET {{ProtectYou.API_HostAddress}}/api/v1/claims?pageNumber=1&pageSize=10
+Accept: application/json
+
+###
+
+GET {{ProtectYou.API_HostAddress}}/api/v1/claims/{{claimId}}
+Accept: application/json
+
+###
+
+# rowVersion: copy it from the claim details response.
+# The acting adjuster is DevelopmentUser:UserId from appsettings.Development.json.
+# Optional, Development only: X-Adjuster-Id overrides it (e.g. to act as a second adjuster).
+POST {{ProtectYou.API_HostAddress}}/api/v1/claims/{{claimId}}/status
+Content-Type: application/json
+X-Adjuster-Id: {{adjusterId}}
+
+{
+  "newStatus": 3,
+  "reason": "Awaiting additional repair documentation",
+  "rowVersion": "AAAAAAAAB9E="
+}
+
+###
+
+# Financial assessment, approval and payments (demo data). rowVersion: copy it from the previous
+# response or from the claim details; every successful change returns the new one.
+# CLM-2026-0005 is UnderReview with an estimated liability of 2900.00 and no approved amount.
+@reviewClaimId = CA000000-0000-0000-0000-000000000005
+
+PUT {{ProtectYou.API_HostAddress}}/api/v1/claims/{{reviewClaimId}}/financial-assessment
+Content-Type: application/json
+
+{
+  "estimatedLiability": 2900,
+  "repairerEstimateAmount": 2750,
+  "rowVersion": "AAAAAAAAB9E="
+}
+
+###
+
+POST {{ProtectYou.API_HostAddress}}/api/v1/claims/{{reviewClaimId}}/approval
+Content-Type: application/json
+
+{
+  "approvedAmount": 2500,
+  "reason": "Approved based on assessment",
+  "rowVersion": "AAAAAAAAB9E="
+}
+
+###
+
+# paymentStatus: 1 = Pending, 2 = Completed, 3 = Failed.
+# Idempotency-Key is optional: sending the same request again with the same key returns the original
+# response (Idempotent-Replayed: true) instead of recording a second payment. Use a new key per payment.
+POST {{ProtectYou.API_HostAddress}}/api/v1/claims/{{reviewClaimId}}/payments
+Content-Type: application/json
+Idempotency-Key: 6b0f3a52-1d7e-4c8a-9f21-0e5d4c3b2a10
+
+{
+  "amount": 1000,
+  "paymentReference": "PAY-2026-0004",
+  "paymentStatus": 2,
+  "rowVersion": "AAAAAAAAB9E="
+}
+
+###
+
+# Complete (2) or fail (3) a Pending payment. paymentId: from the payment response or the payment list.
+# CLM-2026-0009 has a pending payment of 5,000 (approved 30,000, 10,000 already paid).
+@paymentId = 00000000-0000-0000-0000-000000000000
+
+POST {{ProtectYou.API_HostAddress}}/api/v1/claims/{{reviewClaimId}}/payments/{{paymentId}}/status
+Content-Type: application/json
+
+{
+  "paymentStatus": 2,
+  "paymentReference": "BANK-REF-77",
+  "reason": "Bank confirmed transfer",
+  "rowVersion": "AAAAAAAAB9E="
+}
+
+###
+
+GET {{ProtectYou.API_HostAddress}}/api/v1/claims/{{reviewClaimId}}/payments
+Accept: application/json
+
+###
+
+GET {{ProtectYou.API_HostAddress}}/api/v1/claims/{{reviewClaimId}}/history
+Accept: application/json
+
+###
