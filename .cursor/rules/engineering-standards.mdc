@@ -7,6 +7,8 @@ Before creating, modifying, reviewing or testing any code, SQL, configuration or
 
 Its business rules (claim lifecycle, financial rules, approval status, audit history) and its AI coding assistant instructions (before, while and after writing code; AI Working Journal updates; Definition of Done) are mandatory.
 
+For any frontend work (`src/ProtectYou.Web/`), section 7 "Angular Frontend Engineering Standards" of that skill is mandatory: the folder structure (`components/`, `models/`, `services/`, `pipes/`, `interceptors/`, `guards/`, `layouts/`), the abstract `ApiService` with one entity service per resource, explicit `Observable<T>` return types, standalone OnPush components, typed Reactive Forms, the functional error interceptor and the testing standards. The backend standards (sections 3–6) still apply unchanged.
+
 ## Review workflow
 
 - With every change, update `README.md` and `docs/AI-WORKING-JOURNAL.md` (and any other affected documentation) in the same piece of work so they reflect the actual state of the repository.
