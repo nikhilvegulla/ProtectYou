@@ -1,4 +1,4 @@
-import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpEvent, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
@@ -23,6 +23,16 @@ export abstract class ApiService {
 
   protected put<TRequest, TResponse>(path: string, body: TRequest, headers?: HttpHeaders): Observable<TResponse> {
     return this.http.put<TResponse>(this.url(path), body, { headers });
+  }
+
+  /** Posts a body (such as `FormData`) and reports upload progress as `HttpEvent`s, ending with the response. */
+  protected postWithProgress<TResponse>(path: string, body: FormData): Observable<HttpEvent<TResponse>> {
+    return this.http.post<TResponse>(this.url(path), body, { observe: 'events', reportProgress: true });
+  }
+
+  /** Gets a binary response, such as a file download. */
+  protected getBlob(path: string): Observable<Blob> {
+    return this.http.get(this.url(path), { responseType: 'blob' });
   }
 
   /** Encodes one route segment, such as a claim or payment ID. */

@@ -193,22 +193,7 @@
       </section>
 
       <section class="panel" aria-labelledby="documents-heading">
-        <h2 id="documents-heading">Documents</h2>
-        @if (documents().length > 0) {
-          <ul class="documents">
-            @for (document of documents(); track document.documentId) {
-              <li>
-                <span class="document-name">{{ document.fileName }}</span>
-                <span class="document-meta">{{ document.typeLabel }} · {{ document.sizeLabel }}</span>
-                <span class="document-meta">
-                  Uploaded {{ document.uploadedOn | apiTimestamp | date: 'd MMM y' }} by {{ document.uploadedBy }}
-                </span>
-              </li>
-            }
-          </ul>
-        } @else {
-          <p class="muted">No documents are attached to this claim.</p>
-        }
+        <app-claim-documents-panel [claimId]="claim.claimId" [participants]="participants()" />
       </section>
     </div>
   </div>

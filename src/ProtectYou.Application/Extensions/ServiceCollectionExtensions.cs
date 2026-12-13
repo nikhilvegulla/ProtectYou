@@ -18,11 +18,13 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ApproveClaimRequestValidator>();
         services.AddSingleton<RecordPaymentRequestValidator>();
         services.AddSingleton<UpdatePaymentStatusRequestValidator>();
+        services.AddSingleton<UploadDocumentRequestValidator>();
         services.AddScoped<IClaimService, ClaimService>();
         services.AddScoped<IClaimDetailsService, ClaimDetailsService>();
         services.AddScoped<IClaimStatusService, ClaimStatusService>();
         services.AddScoped<IClaimFinancialService, ClaimFinancialService>();
         services.AddScoped<IClaimPaymentService, ClaimPaymentService>();
+        services.AddScoped<IClaimDocumentService, ClaimDocumentService>();
 
         return services;
     }

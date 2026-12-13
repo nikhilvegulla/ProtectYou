@@ -6,12 +6,16 @@ using ProtectYou.Application.Interfaces.Repositories;
 using ProtectYou.Infrastructure.Data;
 using ProtectYou.Infrastructure.Mapping;
 using ProtectYou.Infrastructure.Repositories;
+using ProtectYou.Infrastructure.Storage;
 
 namespace ProtectYou.Infrastructure.Extensions;
 
 public static class ServiceCollectionExtensions
 {
     private const string ConnectionStringName = "DefaultConnection";
+
+    /// <summary>Configuration key for the document storage directory.</summary>
+    public const string DocumentStorageRootPathKey = "DocumentStorage:RootPath";
 
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
@@ -44,6 +48,29 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IDocumentRepository, DocumentRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork.UnitOfWork>();
 
+        // Stateless apart from its root directory, so one instance serves every request.
+        services.AddSingleton<IDocumentStorage>(new LocalDocumentStorage(ResolveDocumentStorageRoot(configuration)));
+
         return services;
+    }
+
+    /// <summary>
+    /// The configured <c>DocumentStorage:RootPath</c>; a relative path is resolved against the application's base
+    /// directory. When it is not set, files go to <c>%LOCALAPPDATA%/ProtectYou/Documents</c>, which is outside the
+    /// repository and anything the API serves.
+    /// </summary>
+    public static string ResolveDocumentStorageRoot(IConfiguration configuration)
+    {
+        string? configured = configuration[DocumentStorageRootPathKey];
+
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProtectYou", "Documents");
+        }
+
+        return Path.IsPathRooted(configured)
+            ? configured
+            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, configured));
     }
 }

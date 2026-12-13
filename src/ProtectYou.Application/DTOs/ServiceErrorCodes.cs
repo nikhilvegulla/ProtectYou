@@ -34,4 +34,10 @@ public static class ServiceErrorCodes
 
     /// <summary>The payment is already Completed or Failed; those statuses are final.</summary>
     public const string InvalidPaymentStatusTransition = "InvalidPaymentStatusTransition";
+
+    /// <summary>The document does not exist or belongs to another claim.</summary>
+    public const string DocumentNotFound = "DocumentNotFound";
+
+    /// <summary>The document's metadata exists but its file is not in storage.</summary>
+    public const string DocumentFileMissing = "DocumentFileMissing";
 }

@@ -70,6 +70,9 @@ public sealed class InfrastructureRegistrationTests
         Assert.Equal(
             ServiceLifetime.Singleton,
             Assert.Single(services, d => d.ServiceType == typeof(IDbConnectionFactory)).Lifetime);
+        Assert.Equal(
+            ServiceLifetime.Singleton,
+            Assert.Single(services, d => d.ServiceType == typeof(IDocumentStorage)).Lifetime);
 
         // AutoMapper builds the (expensive) configuration once; IMapper is a cheap transient wrapper over it.
         Assert.Equal(
@@ -78,6 +81,22 @@ public sealed class InfrastructureRegistrationTests
         Assert.Equal(
             ServiceLifetime.Transient,
             Assert.Single(services, d => d.ServiceType == typeof(IMapper)).Lifetime);
+    }
+
+    [Fact]
+    public void DocumentStorageRoot_UsesTheConfiguredPath_OrADefaultOutsideTheApplication()
+    {
+        static string Resolve(string? configured) => Extensions.ServiceCollectionExtensions.ResolveDocumentStorageRoot(
+            new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["DocumentStorage:RootPath"] = configured })
+                .Build());
+
+        string absolute = Path.Combine(Path.GetTempPath(), "protectyou-docs");
+        Assert.Equal(absolute, Resolve(absolute));
+        Assert.Equal(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "docs")), Resolve("docs"));
+        Assert.Equal(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProtectYou", "Documents"),
+            Resolve(null));
     }
 
     [Fact]

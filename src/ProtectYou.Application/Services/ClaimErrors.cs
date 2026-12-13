@@ -96,6 +96,16 @@ internal static class ClaimErrors
         "Payment not found.",
         $"Claim '{claimId}' has no payment '{paymentId}'.");
 
+    public static ServiceError DocumentNotFound(Guid claimId, Guid documentId) => new(
+        ServiceErrorCodes.DocumentNotFound,
+        "Document not found.",
+        $"Claim '{claimId}' has no document '{documentId}'.");
+
+    public static ServiceError DocumentFileMissing(Guid documentId) => new(
+        ServiceErrorCodes.DocumentFileMissing,
+        "The document's file is not available.",
+        $"Document '{documentId}' is recorded, but its file could not be found in document storage.");
+
     public static ServiceError InvalidPaymentStatusTransition(PaymentStatus current, PaymentStatus requested) => new(
         ServiceErrorCodes.InvalidPaymentStatusTransition,
         "The payment status cannot be changed.",

@@ -989,6 +989,35 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 ---
 
+### 2026-12-13 — Document management (basic), end to end
+
+**Prompt (summary):** implement upload, list and download of claim documents end to end: `POST`/`GET /api/v1/claims/{claimId}/documents` and `GET …/documents/{documentId}/download`; a storage abstraction in Application with a local-disk implementation in Infrastructure; files outside anything served, under a configurable directory, with GUID names, never overwritten, paths never exposed; 10 MB limit, PDF/JPG/JPEG/PNG only, signature checked as well as extension and MIME type; file cleaned up if the insert fails, no row if the write fails; downloads checked against both IDs; a Documents section on claim details; tests; README and journal. No delete or edit, no commit.
+
+**Inspected first (AI):** the existing `Document` table (script 006: `FileName`, `StoredFileName`, `ContentType`, `FileSize`, `StoragePath NOT NULL`, `UploadedBy`), the Core entity, `IDocumentRepository` (get by ID, list by claim, create), `ClaimDocumentItem` (already in the details response, without paths), the error mapping and the test fixtures. The table and repository were reused unchanged: no schema change.
+
+**Decisions (AI):**
+- **Storage key, not a path:** `Document.StoragePath` holds a relative key `{claimId:N}/{guid:N}{ext}` under `DocumentStorage:RootPath`. Moving the root never invalidates rows, and the key is resolved and checked to stay inside the root before any read or delete. Default root when unset: `%LOCALAPPDATA%\ProtectYou\Documents` (outside the repo and the API's content root).
+- **Ordering of checks:** cheap request checks (validator) → acting adjuster → claim exists → signature (reads 8 bytes, rewinds) → write file → insert row. A missing claim or a forged file never touches the disk.
+- **Consistency without a distributed transaction:** write first, insert second; on insert failure delete the file (with `CancellationToken.None`) and rethrow so the global handler answers. A process crash between the two can leave an unreferenced file; recorded as a limitation rather than adding a cleanup job.
+- **Same 404 for another claim's document** as for an unknown one (`DocumentNotFound`), so IDs cannot be probed across claims; `DocumentFileMissing` for metadata without a file (all demo-data documents).
+- **Canonical content type:** the stored and served type comes from the extension, not the client; downloads add `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment`.
+- **Error key `file`:** the first API run showed `errors.File` for a missing file but `errors.file` once the form field had bound, because MVC's model state merges keys case-insensitively into the bound parameter's name. The validator now uses `file` (the form field name) so the key is the same in both cases.
+- **Request limits:** `[RequestSizeLimit]`/`[RequestFormLimits]` at 11 MB so a 10 MB file plus multipart framing reaches the service, which gives the precise `400`.
+- **Frontend:** a new `claim-documents-panel` replaces the read-only list. It loads its own list (`GET …/documents`) and reloads after an upload. Client checks (extension, 1 byte–10 MB) only give early feedback. Upload progress comes from `HttpClient` events via a new `ApiService.postWithProgress`; downloads use a new `ApiService.getBlob`. Because a failed `Blob` request carries its ProblemDetails as a `Blob`, the error interceptor now reads such bodies as JSON so `code` is preserved (otherwise `DocumentFileMissing` would be lost). `formatFileSize` and the content-type labels moved from the details page to `models/document/document-file.model.ts`.
+
+**Human decisions:** the scope and constraints in the prompt (no deletion or editing, configurable storage outside served folders, 10 MB, the four types, signature checks).
+
+**Validation (executed):**
+- `dotnet build ProtectYou.sln --artifacts-path $TEMP/protectyou-artifacts`: 0 errors, the 3 existing warnings.
+- `dotnet test … --no-build`: Application **283 passed**; Infrastructure **233 passed**; API **47 passed** (all 0 failed) in the final runs. In the first full run, the known history tie-break test `Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim` failed once (unrelated to documents; see Known Limitations) and passed in the following run.
+- New backend tests: rules and validator (Application); `LocalDocumentStorage` in a temp directory (no overwrite, partial-write cleanup, escaping keys); SQL Server integration tests for upload, forged content, PNG named `.jpg`, unsupported extension, empty, over 10 MB, missing claim, non-adjuster, insert failure deletes the file (a real FK violation), storage failure leaves no row, list newest first and scoped to the claim, download bytes, wrong-claim download, file missing; API tests for the response shapes, `Location`, download headers, forged content, no file, missing claim and wrong-claim download. Temporary storage directories are deleted after each test.
+- `npx ng test --watch=false --browsers=ChromeHeadless`: **148 of 148 passed** (20 new). `tsc --noEmit` (app and spec): clean. `npx ng build`: no warnings.
+- End to end in headless Chrome against the API (port 7197) on a throwaway LocalDB copy of the demo data (`ProtectYou_UiVerify`, dropped afterwards) and a scratch storage folder (deleted afterwards): the seed document's download showed the file-missing message; a `.png` containing GIF bytes passed the browser check and was refused by the API with the signature message; a real PDF uploaded, the list refreshed with it first, the stored file had a GUID name in the claim's folder; the download returned the same bytes with `attachment`, the original name and `nosniff`; the same document through another claim's URL returned `404 DocumentNotFound`; the Download button saved it under its original name. Checked by eye at 1280 px and about 480 px wide. The user's `ProtectYou` database and storage folder were not used.
+
+**Outcome:** pending user review (uncommitted).
+
+---
+
 ## 6. AI Suggestions Rejected or Modified
 
 ### Microsoft.Data.SqlClient version (modified by the AI before acceptance)

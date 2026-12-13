@@ -11,11 +11,12 @@ import { ClaimHistoryField } from '../../../models/claim/claim-history-field.enu
 import { ClaimStatus } from '../../../models/claim/claim-status.enum';
 import { PaymentStatus } from '../../../models/payment/payment-status.enum';
 import { PolicyStatus } from '../../../models/policy/policy-status.enum';
-import { ClaimDetailsPageComponent, formatFileSize } from './claim-details-page.component';
+import { ClaimDetailsPageComponent } from './claim-details-page.component';
 
 const CLAIM_ID = 'ca000000-0000-0000-0000-000000000003';
 const DETAILS_URL = `/api/v1/claims/${CLAIM_ID}`;
 const PAYMENTS_URL = `${DETAILS_URL}/payments`;
+const DOCUMENTS_URL = `${DETAILS_URL}/documents`;
 const ADJUSTER_ID = 'ad000000-0000-0000-0000-000000000001';
 const CLAIMANT_ID = 'c1000000-0000-0000-0000-000000000002';
 
@@ -111,11 +112,12 @@ function paymentHistory(claim: ClaimDetailsDto): Record<string, unknown> {
 }
 
 /**
- * Answers payment-list requests a test did not look at. The payments section's own behaviour is covered by the
- * `ClaimPaymentsPanelComponent` tests; here it only has to load.
+ * Answers payment and document list requests a test did not look at. Those sections' own behaviour is covered by
+ * the `ClaimPaymentsPanelComponent` and `ClaimDocumentsPanelComponent` tests; here they only have to load.
  */
-function drainPayments(http: HttpTestingController): void {
+function drainPanels(http: HttpTestingController): void {
   http.match(PAYMENTS_URL).forEach((pending) => pending.flush(paymentHistory(details())));
+  http.match(DOCUMENTS_URL).forEach((pending) => pending.flush(details().documents));
 }
 
 function section(element: HTMLElement, heading: string): HTMLElement {
@@ -153,7 +155,7 @@ describe('ClaimDetailsPageComponent', () => {
   });
 
   afterEach(() => {
-    drainPayments(http);
+    drainPanels(http);
     http.verify();
   });
 
@@ -204,6 +206,8 @@ describe('ClaimDetailsPageComponent', () => {
     );
 
     expect(element.querySelectorAll('.timeline-item').length).toBe(2);
+    request(DOCUMENTS_URL).flush(details().documents);
+    element = render();
     expect(section(element, 'Documents').textContent).toContain('repair-estimate.pdf');
     expect(section(element, 'Documents').textContent).toContain('PDF · 150.6 KB');
     expect(section(element, 'Documents').textContent).toContain('by Other user (e0000000)');
@@ -247,6 +251,7 @@ describe('ClaimDetailsPageComponent', () => {
     );
     render();
     request(PAYMENTS_URL).flush({ claimId: CLAIM_ID, approvedAmount: null, settledAmount: 0, remainingAmount: null, payments: [] });
+    request(DOCUMENTS_URL).flush([]);
     const element = render();
 
     expect(facts(section(element, 'Financial summary'))).toEqual(
@@ -332,7 +337,7 @@ describe('ClaimDetailsPageComponent workflow actions', () => {
   });
 
   afterEach(() => {
-    drainPayments(http);
+    drainPanels(http);
     http.verify();
   });
 
@@ -464,13 +469,4 @@ describe('ClaimDetailsPageComponent workflow actions', () => {
     });
     expect(section(element, 'Payments').querySelectorAll('tbody tr').length).toBe(1);
   }));
-});
-
-describe('formatFileSize', () => {
-  it('uses bytes, kilobytes or megabytes', () => {
-    expect(formatFileSize(512)).toBe('512 B');
-    expect(formatFileSize(1536)).toBe('1.5 KB');
-    expect(formatFileSize(611904)).toBe('597.6 KB');
-    expect(formatFileSize(5 * 1024 * 1024)).toBe('5.0 MB');
-  });
 });

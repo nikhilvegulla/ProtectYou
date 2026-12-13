@@ -1,0 +1,84 @@
+<h2 id="documents-heading">Documents</h2>
+
+<div class="upload">
+  <div class="form-field">
+    <label for="document-file">Upload a document</label>
+    <input
+      #fileInput
+      id="document-file"
+      type="file"
+      [accept]="accept"
+      [disabled]="uploading()"
+      [attr.aria-invalid]="fileError() !== null"
+      aria-describedby="document-file-hint document-file-error"
+      (change)="onFileSelected($event)"
+    />
+    <p id="document-file-hint" class="form-hint">{{ limitsLabel }}</p>
+    <p id="document-file-error" class="form-error" aria-live="polite">{{ fileError() ?? '' }}</p>
+  </div>
+
+  @if (selectedFile(); as file) {
+    <p class="selected" data-testid="selected-file">
+      Selected: <strong>{{ file.name }}</strong> ({{ selectedSize() }})
+    </p>
+  }
+
+  <button type="button" class="button button--primary" [disabled]="!canUpload()" (click)="upload()">
+    {{ uploading() ? 'Uploading…' : 'Upload' }}
+  </button>
+
+  @if (uploadPercent(); as percent) {
+    <div class="progress" role="status">
+      <progress max="100" [value]="percent" aria-label="Upload progress"></progress>
+      <span>{{ percent }}%</span>
+    </div>
+  } @else if (uploading()) {
+    <p class="hint" role="status">Starting upload…</p>
+  }
+
+  @if (uploadErrorMessage(); as message) {
+    <div class="form-alert" role="alert">
+      <p><strong>The document was not uploaded.</strong> {{ message }}</p>
+    </div>
+  }
+</div>
+
+@if (notice(); as notice) {
+  <app-page-notice [tone]="notice.tone" [text]="notice.text" (dismissed)="dismissNotice()" />
+}
+
+@if (documents(); as documents) {
+  @if (documents.length > 0) {
+    <ul class="documents">
+      @for (document of documents; track document.documentId) {
+        <li>
+          <div class="document">
+            <span class="document-name">{{ document.fileName }}</span>
+            <span class="document-meta">{{ document.typeLabel }} · {{ document.sizeLabel }}</span>
+            <span class="document-meta">
+              Uploaded {{ document.uploadedOn | apiTimestamp | date: 'd MMM y, HH:mm' }} by {{ document.uploadedBy }}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="button button--secondary button--small"
+            [disabled]="downloadingId() === document.documentId"
+            [attr.aria-label]="'Download ' + document.fileName"
+            (click)="download(document)"
+          >
+            {{ downloadingId() === document.documentId ? 'Downloading…' : 'Download' }}
+          </button>
+        </li>
+      }
+    </ul>
+  } @else {
+    <p class="muted">No documents are attached to this claim.</p>
+  }
+} @else if (loadErrorMessage() !== null) {
+  <div class="error" role="alert">
+    <p><strong>The documents could not be loaded.</strong> {{ loadErrorMessage() }}</p>
+    <button type="button" class="button button--secondary button--small" (click)="retry()">Try again</button>
+  </div>
+} @else {
+  <p class="muted" role="status">Loading documents…</p>
+}

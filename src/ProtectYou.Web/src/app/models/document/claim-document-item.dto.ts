@@ -1,4 +1,4 @@
-/** Document metadata shown on a claim (read-only; there is no document API yet). Mirrors the backend `ClaimDocumentItem`. */
+/** Metadata of a document attached to a claim. Mirrors the backend `ClaimDocumentItem`; storage details are never sent. */
 export interface ClaimDocumentItemDto {
   readonly documentId: string;
   readonly fileName: string;

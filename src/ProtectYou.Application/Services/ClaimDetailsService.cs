@@ -76,7 +76,7 @@ public sealed class ClaimDetailsService : IClaimDetailsService
                 RemainingAmount = ClaimSettlement.CalculateRemainingAmount(claim.ApprovedAmount, settledAmount),
                 Payments = payments.Select(ClaimMappings.ToPaymentItem).ToList()
             },
-            Documents = documents.Select(ToDocumentItem).ToList(),
+            Documents = documents.Select(ClaimMappings.ToDocumentItem).ToList(),
             // The repository returns history oldest first; the workbench shows the latest change first.
             History = history.Reverse().Select(ClaimMappings.ToHistoryItem).ToList()
         };
@@ -120,14 +120,4 @@ public sealed class ClaimDetailsService : IClaimDetailsService
             CurrencyCode = policy.CurrencyCode,
             PolicyStatus = policy.PolicyStatus
         };
-
-    private static ClaimDocumentItem ToDocumentItem(Document document) => new()
-    {
-        DocumentId = document.DocumentId,
-        FileName = document.FileName,
-        ContentType = document.ContentType,
-        FileSize = document.FileSize,
-        UploadedBy = document.UploadedBy,
-        UploadedOn = document.UploadedOn
-    };
 }

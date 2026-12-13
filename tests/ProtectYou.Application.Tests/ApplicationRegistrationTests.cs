@@ -28,7 +28,7 @@ public sealed class ApplicationRegistrationTests
             ServiceLifetime.Singleton,
             Assert.Single(services, d => d.ServiceType == typeof(UpdateClaimStatusRequestValidator)).Lifetime);
 
-        foreach (Type service in new[] { typeof(IClaimFinancialService), typeof(IClaimPaymentService) })
+        foreach (Type service in new[] { typeof(IClaimFinancialService), typeof(IClaimPaymentService), typeof(IClaimDocumentService) })
         {
             Assert.Equal(ServiceLifetime.Scoped, Assert.Single(services, d => d.ServiceType == service).Lifetime);
         }
@@ -38,7 +38,8 @@ public sealed class ApplicationRegistrationTests
                      typeof(UpdateFinancialAssessmentRequestValidator),
                      typeof(ApproveClaimRequestValidator),
                      typeof(RecordPaymentRequestValidator),
-                     typeof(UpdatePaymentStatusRequestValidator)
+                     typeof(UpdatePaymentStatusRequestValidator),
+                     typeof(UploadDocumentRequestValidator)
                  })
         {
             Assert.Equal(ServiceLifetime.Singleton, Assert.Single(services, d => d.ServiceType == validator).Lifetime);

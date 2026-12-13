@@ -4,7 +4,7 @@ A fullstack **Claims Workbench** for ProtectYou Insurance: a unified, adjuster-f
 
 **Stack:** ASP.NET Core (.NET 8) · Dapper · SQL Server (LocalDB) · Angular 19
 
-> **Status: backend Milestone 3 complete; frontend caseload, claim details, claim workflow actions and payments in place.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change) and history, with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, typed API services, error interceptor the **claims caseload** (overview counts, filters, server-side paginated table) and a **claim details** page with the status change, financial assessment, approval and payment actions (record a payment, mark a pending payment completed or failed). Documents, repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
+> **Status: backend Milestone 3 complete; frontend caseload, claim details, claim workflow actions and payments in place.** The .NET solution builds and its tests pass against throwaway SQL Server databases. Implemented endpoints: claim list, claim details, status transition, financial assessment, approval, payments (record, list, status change), history and documents (upload, list, download), with optimistic concurrency, payment idempotency and central error handling. The Angular 19 app in `src/ProtectYou.Web/` has its shell, typed API services, error interceptor the **claims caseload** (overview counts, filters, server-side paginated table) and a **claim details** page with the status change, financial assessment, approval and payment actions (record a payment, mark a pending payment completed or failed), and a Documents section for uploading and downloading files. Repairer communication and authentication do not exist. Everything below marked **(Planned)** is design intent, not implemented behaviour.
 
 ---
 
@@ -143,6 +143,7 @@ ProtectYou/
 │   │   │                          ClaimHistoryQueries, ClaimPaymentQueries, DocumentQueries
 │   │   ├── Repositories/          Dapper implementations of the six repository interfaces
 │   │   ├── UnitOfWork/            UnitOfWork
+│   │   ├── Storage/               LocalDocumentStorage (IDocumentStorage on the local disk)
 │   │   └── Extensions/            ServiceCollectionExtensions (AddInfrastructure)
 │   └── ProtectYou.Web/            Angular 19 frontend (scaffold; see Frontend structure below)
 └── tests/
@@ -184,7 +185,7 @@ src/ProtectYou.Web/
 ```
 
 - **`ApiService`** is an abstract class with `inject(HttpClient)`, the base URL from `environment.apiBaseUrl`, and protected typed `get`, `post` and `put` methods (the only verbs the API uses). It encodes route segments and has no entity logic or error handling.
-- **`ClaimService`** covers list, status counts (see the caseload), details, status, financial assessment, approval and history; **`PaymentService`** covers payment history, recording (with a caller-supplied `Idempotency-Key`) and payment status changes. Every public method returns a typed `Observable<…Dto>`. There is no `DocumentService` or `UserService` because the API has no document or user endpoints.
+- **`ClaimService`** covers list, status counts (see the caseload), details, status, financial assessment, approval and history; **`PaymentService`** covers payment history, recording (with a caller-supplied `Idempotency-Key`) and payment status changes. Every public method returns a typed `Observable<…Dto>`. **`DocumentService`** covers the document list, upload (multipart, with progress events) and download (as a `Blob`). There is no `UserService` because the API has no user endpoints.
 - **`errorInterceptor`** turns every `HttpErrorResponse` into an `ApiError` (`status`, the backend `code` as sent, `title`, `detail`, `fieldErrors`, `traceId`, `retryAfterSeconds`, `isNetworkError`) and rethrows it. It never shows a message itself; status `0` becomes a network error, and a body that is not ProblemDetails still produces an `ApiError` with a generic title.
 - **Models** follow the API's JSON exactly: camelCase properties, numeric enums with the backend values, dates as strings (`yyyy-MM-dd` for `DateOnly`), money as numbers, `rowVersion` as the backend's base64 string, optional values as `T | null`.
 
@@ -222,7 +223,7 @@ Design decisions:
 | Payments | Approved amount, total completed payments and remaining approved balance, then the payment history newest first (reference, amount, payment date, status), both from `GET /api/v1/claims/{claimId}/payments`. See Payments on claim details. |
 | Claim history | A timeline, newest first: what changed, previous and new value (status badges for status changes, amounts in the claim currency, payment-status names), the reason when one was given, who acted, and when |
 | People and policy | Claimant and adjuster (name, email link); policy number, name, coverage, currency and policy status |
-| Documents | File name, type, size, upload date and uploader. Read-only: there is no upload or download API yet. |
+| Documents | Upload (PDF, JPG or PNG up to 10 MB) and the list newest first: file name, type, size, upload date and uploader, with a Download button. See Documents on claim details. |
 
 Design decisions:
 - **Money:** every amount uses the `money` pipe with the policy's `currencyCode`, the same authoritative source as the caseload. If the policy is missing, amounts are plain numbers and a notice says so; no currency is assumed.
@@ -235,7 +236,7 @@ Design decisions:
 
 #### Workflow actions on claim details
 
-Actions appear only where the claim's state allows them; every section without an action stays read-only (people and policy, history, documents). Payment actions are described in Payments on claim details below. There is no generic edit icon.
+Actions appear only where the claim's state allows them; every section without an action stays read-only (people and policy, history). Documents have their own upload and download (see Documents on claim details). Payment actions are described in Payments on claim details below. There is no generic edit icon.
 
 | Action | Where | Shown when | Endpoint | Behaviour |
 |---|---|---|---|---|
@@ -253,7 +254,7 @@ How the actions work:
 - **Concurrency:** every request sends the claim's `rowVersion` from the loaded details.
 - **After a success** the dialog closes, a dismissible message confirms the result ("Status changed to Pending information.", "Financial assessment saved.", "Claim partially approved.") and the claim is reloaded in place, without the loading skeleton, so the new status, figures, available actions and history entries appear.
 - When no financial action is possible for a reason the adjuster can act on, the section says so (for example "Move the claim to Under review to assess or approve it.").
-- **Not built:** documents and repairer communication (no API).
+- **Not built:** repairer communication (no API).
 
 #### Payments on claim details
 
@@ -271,6 +272,17 @@ The Payments section (`claim-payments-panel`) sits below the financial summary. 
 - **Errors:** field errors appear under the field; `PaymentNotAllowed`, `PaymentLimitExceeded` and `InvalidPaymentStatusTransition` appear in the dialog with the API's message; `ConcurrencyConflict` offers "Reload claim". If the payment list fails to load, the section shows the error with "Try again"; an empty history says "No payments have been recorded for this claim."
 - **Approved-amount limit:** no payment of any status may exceed the approved amount. The API enforces it for every caller (`409 PaymentLimitExceeded`), and the form checks it first for immediate feedback.
 - **Rowversion:** both requests send the claim's `rowVersion` from the loaded details, and the remaining balance used for the form check comes from the same snapshot.
+
+#### Documents on claim details
+
+The Documents section (`claim-documents-panel`) loads `GET /api/v1/claims/{claimId}/documents` and loads it again after each upload (the current list stays on screen meanwhile). The claim details response still carries `documents`, but the page no longer reads them.
+
+- **Upload:** a labelled file input (its `accept` limits the picker to PDF, JPG and PNG) with the hint "PDF, JPG or PNG, up to 10 MB.", the selected file's name and size, and an Upload button. Before anything is sent, the browser checks the extension and that the size is between 1 byte and 10 MB (`models/document/document-file.model.ts`); the message appears under the input and Upload stays disabled. The API repeats these checks and also checks the file's content, which the browser cannot.
+- **Progress:** while uploading, the input and button are disabled, the button says "Uploading…" and a progress bar shows the percentage sent.
+- **After an upload:** a dismissible message ("estimate.pdf was uploaded."), the input is cleared and the list reloads without a page reload.
+- **Errors:** a rejected upload shows "The document was not uploaded." with the API's `file` message (for example "The file's content is not a valid PNG image, although its name says it is.") or the problem's detail; the file stays selected for another try. If the list fails to load, the section shows the error with "Try again"; an empty list says "No documents are attached to this claim."
+- **Download:** each row has a Download button (its accessible name includes the file name). The file is fetched as a `Blob` through `DocumentService` and saved under its original name. A failure is reported in the section; `DocumentFileMissing` reads "… could not be downloaded. Its file is not in document storage." To keep error codes for binary requests, the error interceptor now reads a `Blob` error body as JSON ProblemDetails.
+- No edit or delete, by design.
 
 ### Frontend engineering standards
 
@@ -374,7 +386,7 @@ All modules below are **(Planned)** except claim listing, claim details, status 
 | **Financial assessment and approval** | Record estimated liability and approve amounts. **Backend implemented:** `PUT /api/v1/claims/{claimId}/financial-assessment`, `POST /api/v1/claims/{claimId}/approval` |
 | **Payment tracking** | Record payments and derive settled and remaining amounts. **Backend implemented:** `POST` and `GET /api/v1/claims/{claimId}/payments` |
 | **Claim history** | Audit trail of meaningful business changes. **Backend implemented:** `GET /api/v1/claims/{claimId}/history` |
-| **Document management (basic)** | Upload and associate documents with a claim |
+| **Document management (basic)** | Upload and associate documents with a claim. **Implemented:** `POST`/`GET /api/v1/claims/{claimId}/documents`, `GET …/documents/{documentId}/download`, and the Documents section on claim details |
 | **Repairer communication tracking (basic)** | Record communication with partner repairers, scoped to a claim |
 
 ## Business Rules
@@ -494,7 +506,7 @@ Out of scope unless explicitly approved:
 
 Other simplifications:
 
-- **Document storage:** local disk outside any publicly served folder, with server-generated file names and validated file type and size.
+- **Document storage:** local disk outside any publicly served folder, with server-generated file names and validated file type, size and content (implemented; see the document endpoints).
 - **Real-time push:** none (no SignalR).
 - **Full i18n:** market config exists in the model, but the UI ships in English.
 
@@ -517,6 +529,9 @@ Other simplifications:
 | POST | `/api/v1/claims/{claimId}/payments/{paymentId}/status` | Move a Pending payment to Completed or Failed; a completion updates the settlement | `200` payment and settlement, `400` (including a request for Pending), `404` claim or payment not found, `409` payment already final, claim not payable, payment limit exceeded, or concurrency conflict |
 | GET | `/api/v1/claims/{claimId}/payments` | Payments newest first, with approved, settled and remaining amounts | `200`, `400` invalid ID, `404` not found |
 | GET | `/api/v1/claims/{claimId}/history` | Audit history newest first | `200`, `400` invalid ID, `404` not found |
+| POST | `/api/v1/claims/{claimId}/documents` | Upload one PDF, JPG or PNG (at most 10 MB) as `multipart/form-data`, field `file` | `201` document metadata, `400` missing, empty, too large, wrong type or content, `404` claim not found |
+| GET | `/api/v1/claims/{claimId}/documents` | The claim's documents, newest first (metadata only) | `200`, `400` invalid ID, `404` claim not found |
+| GET | `/api/v1/claims/{claimId}/documents/{documentId}/download` | The document's file as an attachment | `200` file, `400` invalid IDs, `404` `DocumentNotFound` (unknown, or another claim's document) or `DocumentFileMissing` |
 
 **Error responses.** `400` is an RFC 7807 `ValidationProblemDetails` (`application/problem+json`) with `errors` keyed by field. `404` and `409` are RFC 7807 `ProblemDetails` (`application/problem+json`) with a stable `code` extension so the client can react without parsing text:
 
@@ -533,6 +548,8 @@ Other simplifications:
 | `IdempotencyKeyReused` | 409 | The `Idempotency-Key` already recorded a payment for this claim with a different amount, payment status or reference | Use a new key for a new payment |
 | `PaymentNotFound` | 404 | The claim has no payment with this ID (it does not exist or belongs to another claim) | — |
 | `InvalidPaymentStatusTransition` | 409 | The payment is already Completed or Failed | Reload the payments |
+| `DocumentNotFound` | 404 | The claim has no document with this ID (it does not exist or belongs to another claim) | — |
+| `DocumentFileMissing` | 404 | The document's metadata exists but its file is not in document storage (for example the demo-data documents) | — |
 
 The approval also returns `InvalidStatusTransition` when the claim is not UnderReview.
 
@@ -889,10 +906,58 @@ Concurrency: the claim-row update lock is the same one taken when recording a pa
 
 **Payment item change:** payment items (here and in the claim details) now also carry `createdOn`. This is an added field; nothing was removed or renamed.
 
+### `POST /api/v1/claims/{claimId}/documents`
+
+`multipart/form-data` with the file in the `file` field:
+
+```http
+POST /api/v1/claims/{claimId}/documents
+Content-Type: multipart/form-data; boundary=----b
+
+------b
+Content-Disposition: form-data; name="file"; filename="repair estimate.pdf"
+Content-Type: application/pdf
+
+%PDF-1.7 …
+------b--
+```
+
+`201 Created` (with `Location: /api/v1/claims/{claimId}/documents/{documentId}/download`):
+
+```json
+{ "documentId": "5d2e…", "fileName": "repair estimate.pdf", "contentType": "application/pdf", "fileSize": 154214,
+  "uploadedBy": "ad000000-0000-0000-0000-000000000001", "uploadedOn": "2026-12-13T12:29:41.4466667" }
+```
+
+Checks, in order (`UploadDocumentRequestValidator`, then `ClaimDocumentService`):
+1. Claim ID not empty; acting user present (`400`).
+2. A file was sent, it is not empty, it is at most 10 MB (10,485,760 bytes), its name is at most 255 characters, its extension is `.pdf`, `.jpg`, `.jpeg` or `.png`, and its declared MIME type is that extension's type (`application/pdf`, `image/jpeg`, `image/png`). Failures are `400` with `errors.file`.
+3. The acting user is an adjuster (`400 ActingUserId`).
+4. The claim exists (`404 ClaimNotFound`).
+5. The file's first bytes match its type's signature (`%PDF-`; `FF D8 FF`; the 8-byte PNG signature), so a renamed HTML or executable file is refused (`400`, `errors.file`).
+6. The file is written to storage, then the `Document` row is inserted.
+
+The request body is limited to 11 MB (10 MB plus 1 MB for the multipart framing) by `[RequestSizeLimit]` and `[RequestFormLimits]`; a larger body is refused by the server before the service runs. `fileName` is the last segment of the uploaded name with control characters removed; it is metadata only. The stored `contentType` is the canonical type for the extension, not whatever the client sent.
+
+### `GET /api/v1/claims/{claimId}/documents`
+
+`200`: an array of the items above, newest first. Unknown claim → `404 ClaimNotFound`.
+
+### `GET /api/v1/claims/{claimId}/documents/{documentId}/download`
+
+`200` with the file, `Content-Type` set to the stored type, `Content-Disposition: attachment; filename=…; filename*=UTF-8''…` (the original name) and `X-Content-Type-Options: nosniff`. The document must belong to the claim in the route: another claim's document returns `404 DocumentNotFound`, exactly like an unknown ID. Metadata without a file (the demo-data documents) returns `404 DocumentFileMissing`.
+
+**Storage and consistency.**
+- `IDocumentStorage` (Application) has one implementation, `LocalDocumentStorage` (Infrastructure). Files live under `DocumentStorage:RootPath`, in a folder per claim: `{claimId:N}/{guid:N}{extension}`. That relative key is stored in `Document.StoragePath`; the server-generated name in `StoredFileName`. The uploader's file name is never used in a path, and neither the key nor the root is returned by the API.
+- Files are created with `FileMode.CreateNew`, so an existing file is never overwritten; a write that fails part-way deletes its partial file.
+- Every key is resolved against the root and refused if it is rooted or resolves outside it, so a stored path cannot point elsewhere on the disk. No endpoint accepts a path.
+- If writing the file fails, no row is inserted. If inserting the row fails after the file was written, the service deletes the file and rethrows (the error handler then returns its usual `500`/`503`).
+- Repositories do no file I/O; the service orchestrates storage and the repository.
+
 ### Planned contract
 
 - REST over JSON, versioned at `/api/v1`.
-- Candidate resources still to build: `/claims/{id}/documents`, repairer communication, and completing a pending payment.
+- Candidate resources still to build: repairer communication.
 - Status changes are a **transition command**, not a `PATCH` of a status field; the server validates legality. (Implemented.)
 - DTOs only; database entities are never exposed directly.
 - Status codes: `400` invalid request, `404` not found, `409` business rule or state conflict, `500` unexpected error.
@@ -945,6 +1010,8 @@ The API reads `ConnectionStrings:DefaultConnection`:
 | Environment variable (overrides both) | `ConnectionStrings__DefaultConnection`, for example `Server=(localdb)\MSSQLLocalDB;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;` to use LocalDB |
 
 The database must exist on the instance the connection string names: SSMS connected to `localhost` and the API connected to LocalDB are two separate instances, and a missing database is reported as `Cannot open database "ProtectYou" requested by the login. The login failed.`
+
+**Document storage.** Uploaded files are written under `DocumentStorage:RootPath` (`appsettings.json`, or the `DocumentStorage__RootPath` environment variable). When it is empty, as committed, files go to `%LOCALAPPDATA%\ProtectYou\Documents`, outside the repository and outside anything the API serves. A relative path is resolved against the API's output folder. The API process needs write access to the folder; it is created on the first upload. The automated tests always use a temporary directory and delete it afterwards.
 
 Both committed values use Windows authentication and contain no credentials. Any connection string that needs a password must go in an environment variable or user secrets, never in `appsettings*.json`. The API fails at startup with a clear message if the setting is missing.
 
@@ -1039,7 +1106,12 @@ npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 
 > **Placeholder.** Will be expanded as implementation progresses.
 
-- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record, list and status change) and history. There are no endpoints for documents or repairer communication. The Angular frontend has the claims caseload and claim details with the status, assessment, approval and payment actions; there are no document or repairer screens.
+- Business endpoints: claim list, details, status transition, financial assessment, approval, payments (record, list and status change), history and documents (upload, list, download). There are no endpoints for repairer communication. The Angular frontend has the claims caseload and claim details with the status, assessment, approval and payment actions and the Documents section; there are no repairer screens.
+- The demo-data documents (setup script) have metadata but no files, so downloading them returns `404 DocumentFileMissing` and the page says so. Uploaded files download normally.
+- Documents cannot be deleted or replaced. The file write and the row insert are not one transaction: a failed insert deletes the file, but if the process stops between the two, an unreferenced file can remain (it is never listed or served).
+- Uploaded files are checked by extension, declared MIME type, size and file signature only; there is no virus scanning and no check that the whole file is a valid PDF or image. A browser that declares a non-standard type (for example `image/jpg`) is refused with a `400`.
+- Bodies above 11 MB are refused by the server's request limits before the service runs; that response was not exercised in a test (TestServer does not enforce the limit). Files between 10 and 11 MB get the service's `400`, which is tested.
+- Documents uploaded in the same instant can be listed in either order (same tie-break issue as history). Downloads in the browser are held in memory as a `Blob` before saving, which is fine at 10 MB.
 - Completed and Failed payments are final: there is no reversal or refund flow.
 - The `Idempotency-Key` header is optional, for backward compatibility. Without it, a blind retry is rejected by the row-version check (no duplicate), but a client that reloads the claim and resends can still record the payment twice. Making the key required is a one-line validator change once clients send it. Stored keys are never purged.
 - Recording a payment that does not change the claim's status (pending, failed, or a completed one while already PartiallySettled) has no claim-history entry; the payment row itself is the record. Payment **status changes** are recorded (`FieldName = PaymentStatus`).

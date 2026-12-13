@@ -19,14 +19,15 @@ internal static class TestUnitOfWork
     public static IUnitOfWork Create(
         IServiceProvider services,
         IClaimRepository? claims = null,
-        IClaimHistoryRepository? history = null) => new InfrastructureUnitOfWork(
+        IClaimHistoryRepository? history = null,
+        IDocumentRepository? documents = null) => new InfrastructureUnitOfWork(
             services.GetRequiredService<ProtectYouDbContext>(),
             services.GetRequiredService<IUserRepository>(),
             services.GetRequiredService<IPolicyRepository>(),
             claims ?? services.GetRequiredService<IClaimRepository>(),
             history ?? services.GetRequiredService<IClaimHistoryRepository>(),
             services.GetRequiredService<IClaimPaymentRepository>(),
-            services.GetRequiredService<IDocumentRepository>());
+            documents ?? services.GetRequiredService<IDocumentRepository>());
 }
 
 /// <summary>

@@ -16,6 +16,17 @@ internal static class ClaimMappings
         CreatedOn = payment.CreatedOn
     };
 
+    /// <summary>Document metadata for clients. The storage key and stored file name are never exposed.</summary>
+    public static ClaimDocumentItem ToDocumentItem(Document document) => new()
+    {
+        DocumentId = document.DocumentId,
+        FileName = document.FileName,
+        ContentType = document.ContentType,
+        FileSize = document.FileSize,
+        UploadedBy = document.UploadedBy,
+        UploadedOn = document.UploadedOn
+    };
+
     public static ClaimHistoryItem ToHistoryItem(ClaimHistory entry) => new()
     {
         ClaimHistoryId = entry.ClaimHistoryId,

@@ -1,5 +1,5 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
-import { catchError, throwError } from 'rxjs';
+import { catchError, from, map, Observable, switchMap, throwError } from 'rxjs';
 
 import { ApiError } from '../models/common/api-error.model';
 import { ProblemDetailsDto } from '../models/common/problem-details.dto';
@@ -16,11 +16,35 @@ const FALLBACK_TITLE = 'The request could not be completed.';
 export const errorInterceptor: HttpInterceptorFn = (request, next) =>
   next(request).pipe(
     catchError((error: unknown) =>
-      throwError(() => (error instanceof HttpErrorResponse ? toApiError(error) : error))
+      error instanceof HttpErrorResponse
+        ? readErrorBody(error).pipe(switchMap((body) => throwError(() => toApiError(error, body))))
+        : throwError(() => error)
     )
   );
 
-function toApiError(response: HttpErrorResponse): ApiError {
+/**
+ * The error body as JSON. A request made for a binary response (a file download) receives its ProblemDetails as a
+ * `Blob`, which is read and parsed here so its `code` is kept like any other error's.
+ */
+function readErrorBody(response: HttpErrorResponse): Observable<unknown> {
+  const body: unknown = response.error;
+
+  if (!(body instanceof Blob)) {
+    return from([body]);
+  }
+
+  return from(body.text()).pipe(map((text) => parseJson(text)));
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function toApiError(response: HttpErrorResponse, body: unknown): ApiError {
   if (response.status === 0) {
     return {
       status: 0,
@@ -34,7 +58,7 @@ function toApiError(response: HttpErrorResponse): ApiError {
     };
   }
 
-  const problem = readProblemDetails(response.error);
+  const problem = readProblemDetails(body);
 
   return {
     status: response.status,

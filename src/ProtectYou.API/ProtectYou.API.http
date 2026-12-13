@@ -102,3 +102,29 @@ GET {{ProtectYou.API_HostAddress}}/api/v1/claims/{{reviewClaimId}}/history
 Accept: application/json
 
 ###
+
+# Documents. Upload a PDF, JPG or PNG (max 10 MB) as multipart/form-data in the "file" field.
+# The path after "<" is read from disk relative to this file; point it at a real file.
+POST {{ProtectYou.API_HostAddress}}/api/v1/claims/{{claimId}}/documents
+Content-Type: multipart/form-data; boundary=ProtectYouBoundary
+
+--ProtectYouBoundary
+Content-Disposition: form-data; name="file"; filename="estimate.pdf"
+Content-Type: application/pdf
+
+< ./estimate.pdf
+--ProtectYouBoundary--
+
+###
+
+GET {{ProtectYou.API_HostAddress}}/api/v1/claims/{{claimId}}/documents
+Accept: application/json
+
+###
+
+# documentId: from the upload response or the list. Demo-data documents have no file (404 DocumentFileMissing).
+@documentId = 00000000-0000-0000-0000-000000000000
+
+GET {{ProtectYou.API_HostAddress}}/api/v1/claims/{{claimId}}/documents/{{documentId}}/download
+
+###

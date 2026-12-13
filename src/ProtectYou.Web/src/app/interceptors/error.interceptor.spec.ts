@@ -115,6 +115,36 @@ describe('errorInterceptor', () => {
     expect(error.retryAfterSeconds).toBeNull();
   });
 
+  it('reads the ProblemDetails of a failed binary request (a download) and keeps its code', async () => {
+    const caught = new Promise<unknown>((resolve) =>
+      client.get('/api/v1/claims/x/documents/d/download', { responseType: 'blob' }).subscribe({ error: resolve })
+    );
+    const body = new Blob(
+      [JSON.stringify({ title: "The document's file is not available.", status: 404, code: ApiErrorCode.DocumentFileMissing })],
+      { type: 'application/problem+json' }
+    );
+
+    http.expectOne('/api/v1/claims/x/documents/d/download').flush(body, { status: 404, statusText: 'Not Found' });
+
+    const error = asApiError(await caught);
+    expect(error.status).toBe(404);
+    expect(error.code).toBe(ApiErrorCode.DocumentFileMissing);
+    expect(error.title).toBe("The document's file is not available.");
+  });
+
+  it('falls back to the generic message when a binary error body is not JSON', async () => {
+    const caught = new Promise<unknown>((resolve) =>
+      client.get('/api/v1/claims/x/file', { responseType: 'blob' }).subscribe({ error: resolve })
+    );
+
+    http.expectOne('/api/v1/claims/x/file').flush(new Blob(['<html>oops</html>']), { status: 500, statusText: 'Error' });
+
+    const error = asApiError(await caught);
+    expect(error.status).toBe(500);
+    expect(error.code).toBeNull();
+    expect(error.title).toBe('The request could not be completed.');
+  });
+
   it('lets successful responses through unchanged', () => {
     let received: unknown;
     client.get('/api/v1/claims/x').subscribe((value) => (received = value));

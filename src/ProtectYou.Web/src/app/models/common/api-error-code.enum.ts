@@ -14,6 +14,8 @@ export enum ApiErrorCode {
   IdempotencyKeyReused = 'IdempotencyKeyReused',
   PaymentNotFound = 'PaymentNotFound',
   InvalidPaymentStatusTransition = 'InvalidPaymentStatusTransition',
+  DocumentNotFound = 'DocumentNotFound',
+  DocumentFileMissing = 'DocumentFileMissing',
   TransientDatabaseError = 'TransientDatabaseError',
   DatabaseUnavailable = 'DatabaseUnavailable',
   DuplicateRecord = 'DuplicateRecord',

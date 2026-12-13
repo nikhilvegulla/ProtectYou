@@ -6,7 +6,6 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { distinctUntilChanged, filter, map, merge, of, Subject, switchMap } from 'rxjs';
 
 import { ClaimDetailsDto } from '../../../models/claim/claim-details.dto';
-import { describeClaimUser } from '../../../models/claim/claim-participants.model';
 import { ClaimStatus } from '../../../models/claim/claim-status.enum';
 import { canApproveClaim, canAssessClaim } from '../../../models/claim/claim-workflow.model';
 import { ApiErrorCode } from '../../../models/common/api-error-code.enum';
@@ -17,6 +16,7 @@ import { MoneyPipe } from '../../../pipes/money.pipe';
 import { ClaimService } from '../../../services/claim.service';
 import { ClaimApprovalActionComponent } from '../claim-approval-action/claim-approval-action.component';
 import { ClaimAssessmentActionComponent } from '../claim-assessment-action/claim-assessment-action.component';
+import { ClaimDocumentsPanelComponent } from '../claim-documents-panel/claim-documents-panel.component';
 import { ClaimPaymentsPanelComponent } from '../claim-payments-panel/claim-payments-panel.component';
 import { ClaimHistoryTimelineComponent } from '../claim-history-timeline/claim-history-timeline.component';
 import { ClaimStatusActionComponent } from '../claim-status-action/claim-status-action.component';
@@ -31,12 +31,6 @@ const POLICY_STATUS_LABELS: Readonly<Record<PolicyStatus, string>> = {
   [PolicyStatus.Cancelled]: 'Cancelled'
 };
 
-const CONTENT_TYPE_LABELS: Readonly<Record<string, string>> = {
-  'application/pdf': 'PDF',
-  'image/jpeg': 'JPEG image',
-  'image/png': 'PNG image'
-};
-
 /** How a reload shows: `load` shows the loading state; `refresh` keeps the current claim until the new one arrives. */
 type LoadMode = 'load' | 'refresh';
 
@@ -46,29 +40,9 @@ interface PageNotice {
   readonly text: string;
 }
 
-/** A document row as the page shows it. */
-interface DocumentView {
-  readonly documentId: string;
-  readonly fileName: string;
-  readonly typeLabel: string;
-  readonly sizeLabel: string;
-  readonly uploadedBy: string;
-  readonly uploadedOn: string;
-}
-
-/** `1536` → `1.5 KB`. */
-export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-
-  const kilobytes = bytes / 1024;
-  return kilobytes < 1024 ? `${kilobytes.toFixed(1)} KB` : `${(kilobytes / 1024).toFixed(1)} MB`;
-}
-
 /**
  * One claim for the adjuster: overview, people and policy, financial summary, history and documents.
- * Workflow actions (status, assessment, approval, payments) live in their own components; documents are read-only.
+ * Workflow actions (status, assessment, approval, payments) and documents live in their own components.
  */
 @Component({
   selector: 'app-claim-details-page',
@@ -83,7 +57,8 @@ export function formatFileSize(bytes: number): string {
     ClaimAssessmentActionComponent,
     ClaimApprovalActionComponent,
     PageNoticeComponent,
-    ClaimPaymentsPanelComponent
+    ClaimPaymentsPanelComponent,
+    ClaimDocumentsPanelComponent
   ],
   templateUrl: './claim-details-page.component.html',
   styleUrl: './claim-details-page.component.scss',
@@ -165,19 +140,6 @@ export class ClaimDetailsPageComponent {
   protected readonly participants = computed(() => {
     const claim = this.claim();
     return { claimant: claim?.claimant ?? null, adjuster: claim?.adjuster ?? null };
-  });
-
-  protected readonly documents = computed<readonly DocumentView[]>(() => {
-    const claim = this.claim();
-
-    return (claim?.documents ?? []).map((document) => ({
-      documentId: document.documentId,
-      fileName: document.fileName,
-      typeLabel: CONTENT_TYPE_LABELS[document.contentType] ?? document.contentType,
-      sizeLabel: formatFileSize(document.fileSize),
-      uploadedBy: describeClaimUser(document.uploadedBy, this.participants()),
-      uploadedOn: document.uploadedOn
-    }));
   });
 
   /** Announced to screen readers when the state changes. */
