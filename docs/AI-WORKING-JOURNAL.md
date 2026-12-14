@@ -1415,6 +1415,32 @@ These were checked against the code and schema before writing: no script defines
 
 ---
 
+### 2026-12-14 — Database schema reference (`docs/database-schema.md`)
+
+*In one line: A schema reference built from the catalog of a database created from scripts 001–010, checked against the setup script; no differences.*
+
+**Prompt (summary):** create `docs/database-schema.md` for readers who want the table structure without reading the scripts: built from `database/001`–`010` applied in order, not from memory, cross-checked against `database/setup/ProtectYou_Setup.sql` with any difference reported; a Mermaid `erDiagram` first; one section per table with Column / Type / Required / Key / Rules, its indexes and one line on its purpose; the SMALLINT enum values with names; a "documentation only" note at the top; links from the README's database section and summary. Documentation only, no `.sql` or code change, no commit.
+
+**What the AI did:**
+- Read all ten numbered scripts. Then, rather than compare the scripts by eye, built two throwaway LocalDB databases: `ProtectYou_SchemaDocA` from `001`–`010` in order, and `ProtectYou_SchemaDocB` from a copy of the setup script with only its database name changed (the original file was not edited). Queried the same catalog views on both: every column (type, length, precision, nullability, collation, default), CHECK and default constraints, foreign keys, index key and included columns, and the snapshot-isolation setting. Both outputs were 112 lines and identical. Both databases were dropped afterwards, and a final query confirmed they were gone. The `ProtectYou` database was not touched.
+- Wrote the document from database A's catalog. `NVARCHAR` lengths are shown in characters (the catalog reports bytes). Enum names were taken from `src/ProtectYou.Core/Enums/` and match the comments in the scripts.
+- Checked two statements that are not in the catalog against the code: the document API response has no storage path (`ClaimDocumentItem`), and no Infrastructure SQL deletes rows, so idempotency keys are kept indefinitely.
+- README: a link in the summary's Dapper design-decision bullet, a pointer at the top of "Database Design", and the file added to the solution layout.
+
+**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+
+**Verification:**
+
+| Check | Result |
+|---|---|
+| Scripts 001–010 vs setup script | Identical catalogs (112 lines each), so no differences to report |
+| Mermaid diagram | Not rendered here; written in standard `erDiagram` syntax, so check that it renders on GitHub |
+| Builds and tests | Not run: no code or `.sql` file changed |
+
+**Outcome:** pending user review (uncommitted). Suggested commit message: "Add a database schema reference with an ER diagram".
+
+---
+
 ## Appendix B: Implementation Validation and Testing
 
 ### 2026-12-12 — Solution setup

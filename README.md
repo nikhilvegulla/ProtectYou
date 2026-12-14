@@ -33,7 +33,7 @@ cd src/ProtectYou.Web && npm install && npm start
 Each links to a short Architecture Decision Record; the index is [docs/adr/](docs/adr/README.md).
 
 - **Modular monolith, lightweight Clean Architecture:** one deployable with four projects; simple to run and change, but no independent scaling ([ADR 0001](docs/adr/0001-modular-monolith.md)).
-- **Dapper with hand-written SQL:** caseload queries and indexes stay visible; schema scripts and concurrency are written by hand, with no migrations ([ADR 0002](docs/adr/0002-dapper-hand-written-sql.md)).
+- **Dapper with hand-written SQL:** caseload queries and indexes stay visible; schema scripts and concurrency are written by hand, with no migrations ([ADR 0002](docs/adr/0002-dapper-hand-written-sql.md)). The resulting schema, with an ER diagram, is in [docs/database-schema.md](docs/database-schema.md).
 - **SQL Server:** relational integrity, transactions, `ROWVERSION` and snapshot reads; Windows uses a local instance or LocalDB, macOS and Linux a Docker container ([ADR 0003](docs/adr/0003-sql-server.md)).
 - **Angular 19:** structure, typed forms and routing for a form- and route-heavy tool, at the cost of a heavier framework ([ADR 0004](docs/adr/0004-angular-19.md)).
 - **Optimistic concurrency and idempotent payments:** `rowVersion` on every claim write and an `Idempotency-Key` on payments; clients must reload on conflict ([ADR 0005](docs/adr/0005-concurrency-and-idempotency.md)).
@@ -152,6 +152,7 @@ ProtectYou/
 │   └── setup/                     ProtectYou_Setup.sql: one-file local setup (database + all tables + demo data)
 ├── docs/
 │   ├── AI-WORKING-JOURNAL.md
+│   ├── database-schema.md         Current schema: ER diagram, every table, column, constraint, index and enum value
 │   └── adr/                       Architecture Decision Records 0001–0007 and an index
 ├── src/
 │   ├── ProtectYou.API/
@@ -1063,6 +1064,8 @@ The request body is limited to 11 MB (10 MB plus 1 MB for the multipart framing)
 - OpenAPI document served by Swagger UI at `/swagger` in Development.
 
 ## Database Design
+
+The full schema (an ER diagram and, for every table, its columns, types, constraints, indexes and enum values) is in [docs/database-schema.md](docs/database-schema.md). The summary below explains the design choices.
 
 Seven tables in the `dbo` schema, created by the scripts in `database/` in this order (each depends only on earlier ones). `007_Add_ClaimHistory_Reason.sql` adds a column, `008_Create_ClaimPaymentIdempotency.sql` adds the idempotency table, and `009_Add_ClaimHistory_PaymentStatus.sql` widens the history field range, and `010_Enable_Snapshot_Isolation.sql` sets `ALLOW_SNAPSHOT_ISOLATION ON` (a database option, not a table) for the claim details read. Demo data is provided separately by `database/setup/ProtectYou_Setup.sql` (see Create the database).
 
