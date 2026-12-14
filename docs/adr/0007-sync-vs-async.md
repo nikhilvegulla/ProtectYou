@@ -13,7 +13,7 @@ Every API operation completes within its HTTP request; there is no queue, backgr
 - **Synchronous by design:** claim status changes, financial assessment, approval, payment recording and payment status changes. Each validates against current state and writes the claim, its payments and history in one transaction, so the response can return the new status, totals and `rowVersion`. Document upload is also synchronous: the file is checked and stored, then its record inserted, before the response.
 - **Reads** (caseload, counts, details, history, documents) are synchronous queries.
 
-Candidates to become asynchronous when built: [TO CONFIRM] the following are inferred from the scope and limitations, not recorded decisions.
+Candidates to become asynchronous when they are built, in the order I would build them:
 - **Notifications** (email or SMS to claimants or adjusters): out of scope now ("Real email or SMS integration"); they would follow a committed change, outside the transaction.
 - **Repairer messaging:** not built; delivery to an external repairer would not block the adjuster's action.
 - **Document scanning:** uploads are checked by type, size and signature only, with no virus scan; a scan would run after upload, with the document marked pending until it passes.
@@ -25,6 +25,6 @@ Candidates to become asynchronous when built: [TO CONFIRM] the following are inf
 ## Consequences
 
 - Simple to reason about: a successful response means the change is committed.
-- Long-running work (scanning, external delivery) would add latency to requests if done inline; introducing it would need an outbox or queue so that the claim transaction and the side effect cannot disagree. [TO CONFIRM] the preferred mechanism.
+- Long-running work (scanning, external delivery) would add latency to requests if done inline; introducing it would need an outbox or queue so that the claim transaction and the side effect cannot disagree. Preferred mechanism: a transactional outbox, meaning an outbox table written in the same transaction as the claim change and processed by an ASP.NET Core `BackgroundService`. A message broker (for example Azure Service Bus or RabbitMQ) only when more than one service consumes the events.
 
 *Sources: README "Scope" (real-time push, email/SMS out of scope), Known Limitations (no virus scanning); standards §2 and §11.*

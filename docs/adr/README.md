@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Short records of decisions already taken in this repository. Each gives the context, the decision, the alternatives considered and the consequences. Reasoning is taken from the README, the AI Working Journal and the engineering standards (`.cursor/skills/protectyou-engineering-standards/SKILL.md`); where no source records the reasoning, the text says **[TO CONFIRM]**.
+Short records of decisions already taken in this repository. Each gives the context, the decision, the alternatives considered and the consequences. Reasoning is taken from the README, the AI Working Journal and the engineering standards (`.cursor/skills/protectyou-engineering-standards/SKILL.md`); the remaining alternatives were completed by me on 2026-12-14.
 
 | # | Decision | Status |
 |---|---|---|

@@ -10,23 +10,60 @@ An adjuster-facing Claims Workbench for ProtectYou Insurance: a caseload of moto
 
 ### How to run locally
 
-Windows with SQL Server on `localhost` (details and the LocalDB variant in [Setup Instructions](#setup-instructions)):
+**Prerequisites:** .NET 8 SDK (a 9.x SDK can also build `net8.0`, but running the API and the tests needs the .NET 8 runtime), Node.js 20 or 22, SQL Server (Windows) or Docker (any OS), and `sqlcmd`. Details in [Prerequisites](#prerequisites).
+
+**One-time:** trust the .NET development certificate used by the API's `https` profile: `dotnet dev-certs https --trust` (Windows and macOS). On Linux, where `--trust` is not supported by every distribution, use the `http` profile instead, as described in [macOS and Linux: SQL Server in Docker](#macos-and-linux-sql-server-in-docker).
+
+**Windows** (SQL Server on `localhost`; details in [Setup Instructions](#setup-instructions)).
+
+Terminal 1 — database and API (`dotnet run` keeps running):
 
 ```powershell
 sqlcmd -S localhost -E -C -b -i database\setup\ProtectYou_Setup.sql   # database, tables, demo data
 dotnet run --project src/ProtectYou.API --launch-profile https           # API on https://localhost:7097
+```
+
+LocalDB instead: in the same terminal, before `dotnet run`, run `$env:ConnectionStrings__DefaultConnection = "Server=(localdb)\MSSQLLocalDB;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;"` and create the database with `sqlcmd -S "(localdb)\MSSQLLocalDB" -E -C -b -i database\setup\ProtectYou_Setup.sql`.
+
+Terminal 2 — frontend:
+
+```powershell
 cd src/ProtectYou.Web; npm install; npm start                             # app on http://localhost:4200
 ```
 
-macOS or Linux (SQL Server in Docker; details in [macOS and Linux: SQL Server in Docker](#macos-and-linux-sql-server-in-docker)):
+**macOS or Linux** (SQL Server in Docker; details in [macOS and Linux: SQL Server in Docker](#macos-and-linux-sql-server-in-docker)).
+
+Terminal 1 — database and API:
 
 ```bash
 cp .env.example .env          # set MSSQL_SA_PASSWORD
 docker compose up -d          # SQL Server 2022 + one-shot setup (database, tables, demo data)
 export ConnectionStrings__DefaultConnection="Server=localhost,14333;Database=ProtectYou;User Id=sa;Password=<your MSSQL_SA_PASSWORD>;TrustServerCertificate=True;"
 dotnet run --project src/ProtectYou.API --launch-profile https
+```
+
+Terminal 2 — frontend:
+
+```bash
 cd src/ProtectYou.Web && npm install && npm start
 ```
+
+**Then open:**
+
+- the app: `http://localhost:4200`
+- Swagger: `https://localhost:7097/swagger`
+- the health check: `https://localhost:7097/health`
+
+### Demo walkthrough (5 minutes)
+
+A route through the demo data from the setup script, using only the claims prepared in the [demo-data table](#create-the-database-one-file-with-demo-data). The steps change the data; to start again, drop the database and re-run the setup script (see the same section). Amounts are shown in each claim's policy currency.
+
+1. **Caseload** (`http://localhost:4200` opens it). *Expected:* the "Caseload overview" cards show All claims (12 on a fresh database) and the stages Awaiting triage, Under review, Pending information, Awaiting settlement and Closed. Clicking a stage filters the list and marks the card as selected; clicking it again clears the filter. The claim number, status and incident-date filters narrow the list, and the counts follow the claim number and dates. "Outstanding exposure" shows one row per currency (six currencies in the demo data), never added across currencies.
+2. **`CLM-2026-0001`** (Submitted): open it with View, choose **Update status**. *Expected:* the only status offered is Under review; after saving, the badge shows Under review and the newest history entry records Submitted → UnderReview.
+3. **`CLM-2026-0005`** (Under review, claimed 3,100, estimated liability 2,900, nothing approved): choose **Edit assessment**, set the estimated liability to 3,000 and the repairer estimate to 2,950, and save. Then choose **Partially approve**, enter 2,500 (it must be below the estimated liability) and confirm. *Expected:* the financial summary shows the new figures; after the approval the status is Partially approved, the assessment and approval actions disappear, and **Record payment** becomes available.
+4. **`CLM-2026-0007`** (Approved, approved amount 5,400, nothing paid): choose **Record payment**. The amount is prefilled with the remaining 5,400; change it to 2,000, choose Completed and confirm. *Expected:* the status becomes Partially settled, total paid is 2,000 and remaining 3,400, the payment is listed, and the history's newest entry records Approved → PartiallySettled. A completed payment of the full 5,400 would make it Settled instead.
+5. **Documents** (any claim): under "Upload a document", choose a PDF of at most 10 MB and select **Upload**. *Expected:* a progress bar, then "<file name> was uploaded." and the file in the list; **Download** saves it. (The demo data's own documents have metadata but no files, so downloading one of those shows a warning instead.)
+6. **`CLM-2026-0012`** (Rejected, terminal). *Expected:* no Update status, Edit assessment or approval actions; **Record payment** is disabled with "Payments cannot be recorded against a rejected claim." Documents can still be uploaded: no status rule applies to them.
 
 ### Key design decisions
 
@@ -44,19 +81,22 @@ Each links to a short Architecture Decision Record; the index is [docs/adr/](doc
 
 Ranked by how much they matter to an adjuster:
 
-1. **No authentication or per-adjuster caseload.** Everyone acts as one configured development adjuster and sees every claim; there is no adjuster filter.
-2. **No repairer communication.** The brief names it; there is no table, API or screen.
-3. **No market or claim-type model.** Currency comes from the policy; there is no market dimension or motor/property type, so exposure is shown per currency, not per market.
-4. **Caseload cannot be sorted** (fixed newest-first order).
-5. Smaller gaps: payments cannot be reversed, documents cannot be deleted, history entries with the same timestamp can appear in either order. The full list is in [Known Limitations](#known-limitations).
+1. **No claim intake.** There is no endpoint or screen to create a claim (first notice of loss); every claim comes from the demo data.
+2. **No authentication or per-adjuster caseload.** Everyone acts as one configured development adjuster and sees every claim; there is no adjuster filter.
+3. **No repairer communication.** The brief names it; there is no table, API or screen.
+4. **No information requests.** Moving a claim to Pending Information records only the status and an optional reason; nothing says what is missing or tracks its arrival.
+5. **No market or claim-type model.** Currency comes from the policy; there is no market dimension or motor/property type, so exposure is shown per currency, not per market.
+6. Smaller gaps: the caseload cannot be sorted, payments cannot be reversed, documents cannot be deleted, a rejection does not require a reason, and history entries with the same timestamp can appear in either order. The full list is in [Known Limitations](#known-limitations).
 
 ### What I would tackle next
 
-1. **Authentication and "my caseload"**: every access rule, and the adjuster filter, depends on knowing who the user is.
-2. **Repairer communication**: the last capability the brief names that is missing.
-3. **Market and claim type in the model**: the brief's six markets and two lines of business are not represented, and exposure would then be reported per market as well as per currency.
-4. **An ordering column for history and payments**: fixes same-timestamp ordering and the two intermittently failing integration tests (history and payment-history order).
-5. **Browser end-to-end tests**: the main workflows are covered by unit, integration and API tests, and only manually in a browser.
+1. **Claim intake (first notice of loss):** today no claim can enter the system except through the demo data.
+2. **Authentication and role-based access:** every access rule, "my caseload" and the adjuster filter depend on knowing who the user is; only `DevelopmentUserContext` behind `IUserContext` needs replacing.
+3. **Partner repairer assignment and messaging:** the last capability the brief names that is missing.
+4. **Information requests in Pending Information:** the status exists, but the adjuster cannot say what is missing or see when it arrives.
+5. **Markets and claim type:** the brief's six markets and two lines of business are not represented, and exposure would then be reported per market as well as per currency.
+
+The full plan, in phases, is in [Future Scope (Roadmap)](#future-scope-roadmap).
 
 ---
 
@@ -1112,7 +1152,15 @@ The API reads `ConnectionStrings:DefaultConnection`:
 
 The database must exist on the instance the connection string names: SSMS connected to `localhost` and the API connected to LocalDB are two separate instances, and a missing database is reported as `Cannot open database "ProtectYou" requested by the login. The login failed.`
 
-**Document storage.** Uploaded files are written under `DocumentStorage:RootPath` (`appsettings.json`, or the `DocumentStorage__RootPath` environment variable). When it is empty, as committed, files go to `%LOCALAPPDATA%\ProtectYou\Documents`, outside the repository and outside anything the API serves. A relative path is resolved against the API's output folder. The API process needs write access to the folder; it is created on the first upload. The automated tests always use a temporary directory and delete it afterwards.
+**Document storage.** Uploaded files are written under `DocumentStorage:RootPath` (`appsettings.json`, or the `DocumentStorage__RootPath` environment variable). When it is empty, as committed, files go to a `ProtectYou/Documents` folder under the user's local application-data folder (`Environment.SpecialFolder.LocalApplicationData` in .NET 8), outside the repository and outside anything the API serves:
+
+| OS | Default folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\ProtectYou\Documents` |
+| macOS | `~/Library/Application Support/ProtectYou/Documents` (.NET 8 changed this folder on macOS; earlier versions used `~/.local/share`) |
+| Linux | `$XDG_DATA_HOME/ProtectYou/Documents`, by default `~/.local/share/ProtectYou/Documents` |
+
+ A relative path is resolved against the API's output folder. The API process needs write access to the folder; it is created on the first upload. The automated tests always use a temporary directory and delete it afterwards.
 
 Both committed values use Windows authentication and contain no credentials. Any connection string that needs a password must go in an environment variable or user secrets, never in `appsettings*.json`. The API fails at startup with a clear message if the setting is missing.
 
@@ -1207,7 +1255,7 @@ The solution has three test projects: `ProtectYou.Application.Tests` needs no da
 
 If an API instance is already running from `src/ProtectYou.API/bin`, `dotnet build` fails with `MSB3027`/`MSB3021` because the DLLs are locked. Stop that instance, or build to a separate output folder with `--artifacts-path`, for example `dotnet build ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts` followed by `dotnet test ProtectYou.sln --artifacts-path $env:TEMP\protectyou-artifacts --no-build`.
 
-The integration tests need a SQL Server instance. By default they use LocalDB (`(localdb)\MSSQLLocalDB`); set `PROTECTYOU_TEST_SQLSERVER` to a server connection string (without a database) to use another server. Each run creates a uniquely named `ProtectYou_IntegrationTests_<guid>` database, runs the `database/` scripts twice (to prove they are re-runnable) and drops the database at the end. They never touch the `ProtectYou` database. The API tests use the same fixture and are also marked `Category=Integration`. To run only the unit tests (no SQL Server needed):
+The integration tests need a SQL Server instance. By default they use LocalDB (`(localdb)\MSSQLLocalDB`); set `PROTECTYOU_TEST_SQLSERVER` to a server connection string (without a database) to use another server. **On macOS and Linux it must be set**, because LocalDB does not exist there and the integration and API tests fail without it; the Docker container works (the exact value is in [macOS and Linux: SQL Server in Docker](#macos-and-linux-sql-server-in-docker)). Each run creates a uniquely named `ProtectYou_IntegrationTests_<guid>` database, runs the `database/` scripts twice (to prove they are re-runnable) and drops the database at the end. They never touch the `ProtectYou` database. The API tests use the same fixture and are also marked `Category=Integration`. To run only the unit tests (no SQL Server needed):
 
 ```powershell
 dotnet test ProtectYou.sln --filter "Category!=Integration"
@@ -1219,7 +1267,7 @@ dotnet test ProtectYou.sln --filter "Category!=Integration"
 dotnet run --project src/ProtectYou.API --launch-profile https
 ```
 
-Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`. Claim list: `GET /api/v1/claims?pageNumber=1&pageSize=10`. Claim details: `GET /api/v1/claims/{claimId}`. Status change: `POST /api/v1/claims/{claimId}/status`. Assessment, approval, payments and history: `PUT …/financial-assessment`, `POST …/approval`, `POST`/`GET …/payments`, `GET …/history` (try them on demo claim `CLM-2026-0005`, which is UnderReview with no approved amount). The acting adjuster is `DevelopmentUser:UserId` in `src/ProtectYou.API/appsettings.Development.json` (or the `DevelopmentUser__UserId` environment variable); it defaults to a demo-data adjuster, so with a database made by the setup script nothing needs changing. With your own data, set it to the `UserId` of an adjuster in your database, otherwise the call returns `400` for `ActingUserId`. Examples are in `src/ProtectYou.API/ProtectYou.API.http`. The endpoints need the full schema (scripts 001–010, or the setup script) in the configured database.
+Swagger UI: `https://localhost:7097/swagger` (HTTP profile: `http://localhost:5239/swagger`). Database check: `GET /health`. Every endpoint, with request and response examples and error codes, is in [API Documentation](#api-documentation); ready-made requests are in `src/ProtectYou.API/ProtectYou.API.http`. The acting adjuster is `DevelopmentUser:UserId` in `src/ProtectYou.API/appsettings.Development.json` (or the `DevelopmentUser__UserId` environment variable); it defaults to a demo-data adjuster, so with a database made by the setup script nothing needs changing. With your own data, set it to the `UserId` of an adjuster in your database, otherwise every change returns `400` for `ActingUserId`. The endpoints need the full schema (scripts 001–010, or the setup script) in the configured database.
 
 ### Run the frontend
 
@@ -1238,48 +1286,85 @@ npm run build                                          # production build to dis
 npx ng test --watch=false --browsers=ChromeHeadless    # unit tests
 ```
 
+### Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `Cannot open database "ProtectYou" requested by the login. The login failed.` | The API connects to an instance that has no `ProtectYou` database: it was never created, or it was created on a different instance (for example in SSMS on `localhost` while the API uses LocalDB). | Run the setup script against the instance the connection string names, or point `ConnectionStrings__DefaultConnection` at the instance that has the database ([Database connection](#database-connection)). |
+| The caseload shows dashes for claimant, adjuster and policy, amounts without a currency, and a notice that some claim details are unavailable | The running API is an old build from before those fields were added to the list. | Rebuild and restart the API: in Visual Studio stop, then start; or `dotnet run --project src/ProtectYou.API --launch-profile https`. Builds with `--artifacts-path` do not update `bin\Debug`. |
+| `dotnet build` fails with `MSB3027` / `MSB3021` (files locked) | An API instance running from `src/ProtectYou.API/bin` holds the DLLs. | Stop that instance, or build to another folder with `--artifacts-path` ([Build and test](#build-and-test)). |
+| The API's `https` profile cannot use a certificate, so the app's `/api` calls fail | The .NET development certificate is missing or not trusted. The Angular proxy itself accepts the development certificate (`"secure": false` in `proxy.conf.json`). | Run `dotnet dev-certs https --trust`. On Linux, if it cannot be trusted, run the `http` profile (port 5239) and change `target` in `src/ProtectYou.Web/proxy.conf.json` to `http://localhost:5239`. |
+| The SQL Server container cannot start because port 1433 or 14333 is already in use | Another SQL Server or container already listens on that host port. The compose file publishes 14333, not 1433, so that it does not clash with a local SQL Server. | Set `SQLSERVER_PORT` in `.env` to a free port, and use the same port in `ConnectionStrings__DefaultConnection` and `PROTECTYOU_TEST_SQLSERVER`. |
+| A status change, assessment, approval, payment or upload returns `400` with an `ActingUserId` error | `DevelopmentUser:UserId` is not an adjuster in this database (for example with your own data instead of the demo data). | Set `DevelopmentUser:UserId` (or `DevelopmentUser__UserId`) to the `UserId` of an adjuster. The demo adjusters are `AD000000-0000-0000-0000-00000000000{1,2,3}`. |
+| `GET /api/v1/claims/{claimId}` returns `500 UnexpectedError` | The database does not allow SNAPSHOT transactions (script 010 not applied). | Run `database\010_Enable_Snapshot_Isolation.sql` against the database, or re-run the setup script. |
+
 ## Known Limitations
 
-The ranked summary is in [Known gaps](#known-gaps). Out of scope for this submission and not built: repairer communication, authentication and per-adjuster caseloads, market modelling, claim type (motor/property), the adjuster filter, and sortable caseload columns. Detailed limitations of what is built:
+The ranked summary is in [Known gaps](#known-gaps). Out of scope for this submission and not built: repairer communication, authentication and per-adjuster caseloads, market modelling, claim type (motor/property), the adjuster filter, and sortable caseload columns. Detailed limitations of what is built, grouped by area:
+
+### Security and access
+
+- There is no authentication: every request acts as the configured development user (or, in Development, the adjuster named in `X-Adjuster-Id`). Any adjuster (not only the assigned one) may change a claim's status.
+- `adjusterId` on `GET /api/v1/claims` is a client-supplied development filter, not authorization. Any caller can list every claim. See the endpoint documentation.
+
+### Data and schema
+
+- History entries written in quick succession (for example ApprovedAmount and Status on approval, or PaymentStatus and Status on a completion) can share an `ActionTakenOn` value; their order is then decided by the random `ClaimHistoryId`, not by write order. This also makes the integration test `Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim` intermittently fail (observed once in three runs on 2026-12-13). Fix (not yet done): an increasing tie-breaker, for example a `BIGINT IDENTITY` sequence column on `ClaimHistory` used in the `ORDER BY`.
+- Claim details now need `ALLOW_SNAPSHOT_ISOLATION ON` (script 010); a database without it fails the details read with `500`. With it on, every write also stores row versions in tempdb (small at these volumes; not measured). The seven queries are still separate round trips.
+- `OPTION (RECOMPILE)` on the two claim-list queries trades a small compile cost per call for plans that fit the supplied filters. This has not been measured at volume.
+- The schema scripts, including 007–010, have been verified only against the throwaway integration-test databases (created from scratch and re-run). Applying 007–010 to an existing `ProtectYou` database has **not** been verified (see Create the schema only).
+- Demo data comes from a separate one-file setup script that repeats the numbered schema scripts; nothing automatically checks the two stay in step (the copy was compared column-for-column, constraint-for-constraint and index-for-index on 2026-12-13).
+- The older repository list methods `GetClaimsByAdjusterAsync` and `GetClaimsByStatusAsync` are still unbounded (not paginated) and were deliberately left unchanged. The claim list endpoint uses the paginated `SearchAsync` instead.
+- Random `Guid` (`NEWID`-style) clustered primary keys cause index fragmentation at scale. This is acceptable for the assessment's data volumes.
+- `Policy.CurrencyCode` has no `CHECK` constraint, so the database accepts any three characters. Not changed (no schema change was requested); proposed: `CONSTRAINT CK_Policy_CurrencyCode CHECK (CurrencyCode LIKE '[A-Z][A-Z][A-Z]' COLLATE Latin1_General_BIN)` in a new numbered script plus the setup script. The frontend already treats a malformed code as missing.
+- Demo claim CLM-2026-0009 is seeded PartiallyApproved although 10,000 of its 30,000 has already been paid, so the first payment write of any kind recalculates it to PartiallySettled (correct backend behaviour on inconsistent seed data). CLM-2026-0008 has a similar quirk (Approved but fully paid). The seed data was not changed.
+
+### Claims workflow
+
+- "Assessed" means an estimated liability above zero. Claims are created with an initial liability, so a claim can be approved without ever calling the assessment endpoint; requiring an explicit assessment would need a flag or history lookup.
+- Exposure is per currency only: there is no exchange-rate data, so no total in one reporting currency, and no market breakdown (there is no market model). The list, the counts and the exposure are three separate requests, so a claim changing between them can make them disagree briefly.
+- The claim list's sort order is fixed and cannot be changed by the client. `ClaimStatus` is serialized as a number, not a name.
+- Claims are not linked to a repairer, and the details API returns only user IDs for history actors and document uploaders. Claim details therefore names the claimant and adjuster but shows anyone else, including partner repairers, as "Other user (ID)". Returning names for these IDs from the details query would fix it.
+- There is no endpoint or screen to create a claim (first notice of loss); claims come from the demo data.
+- A reason is optional when a claim is rejected; in production a rejection should require a recorded reason.
+
+### Payments
+
+- Completed and Failed payments are final: there is no reversal or refund flow.
+- The `Idempotency-Key` header is optional, for backward compatibility. Without it, a blind retry is rejected by the row-version check (no duplicate), but a client that reloads the claim and resends can still record the payment twice. Making the key required is a one-line validator change once clients send it. Stored keys are never purged.
+- Recording a payment that does not change the claim's status (pending, failed, or a completed one while already PartiallySettled) has no claim-history entry; the payment row itself is the record. Payment **status changes** are recorded (`FieldName = PaymentStatus`).
+
+### Documents
 
 - The demo-data documents (setup script) have metadata but no files, so downloading them returns `404 DocumentFileMissing` and the page says so. Uploaded files download normally.
 - Documents cannot be deleted or replaced. The file write and the row insert are not one transaction: a failed insert deletes the file, but if the process stops between the two, an unreferenced file can remain (it is never listed or served).
 - Uploaded files are checked by extension, declared MIME type, size and file signature only; there is no virus scanning and no check that the whole file is a valid PDF or image. A browser that declares a non-standard type (for example `image/jpg`) is refused with a `400`.
 - Bodies above 11 MB are refused by the server's request limits before the service runs; that response was not exercised in a test (TestServer does not enforce the limit). Files between 10 and 11 MB get the service's `400`, which is tested.
 - Documents uploaded in the same instant can be listed in either order (same tie-break issue as history). Downloads in the browser are held in memory as a `Blob` before saving, which is fine at 10 MB.
-- Completed and Failed payments are final: there is no reversal or refund flow.
-- The `Idempotency-Key` header is optional, for backward compatibility. Without it, a blind retry is rejected by the row-version check (no duplicate), but a client that reloads the claim and resends can still record the payment twice. Making the key required is a one-line validator change once clients send it. Stored keys are never purged.
-- Recording a payment that does not change the claim's status (pending, failed, or a completed one while already PartiallySettled) has no claim-history entry; the payment row itself is the record. Payment **status changes** are recorded (`FieldName = PaymentStatus`).
-- "Assessed" means an estimated liability above zero. Claims are created with an initial liability, so a claim can be approved without ever calling the assessment endpoint; requiring an explicit assessment would need a flag or history lookup.
-- History entries written in quick succession (for example ApprovedAmount and Status on approval, or PaymentStatus and Status on a completion) can share an `ActionTakenOn` value; their order is then decided by the random `ClaimHistoryId`, not by write order. This also makes the integration test `Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim` intermittently fail (observed once in three runs on 2026-12-13). Fix (not yet done): an increasing tie-breaker, for example a `BIGINT IDENTITY` sequence column on `ClaimHistory` used in the `ORDER BY`.
-- There is no authentication: every request acts as the configured development user (or, in Development, the adjuster named in `X-Adjuster-Id`). Any adjuster (not only the assigned one) may change a claim's status.
-- The details endpoint has no API-level tests (the status endpoint has API tests for rejected financial statuses and one manual transition), and `DevelopmentUserContext` has no tests; their HTTP status codes and response shapes are checked manually against LocalDB. The assessment, approval, payment and history endpoints have API tests for one end-to-end flow and selected errors; their rules are covered in depth by the SQL Server integration tests.
-- `adjusterId` on `GET /api/v1/claims` is a client-supplied development filter, not authorization. Any caller can list every claim. See the endpoint documentation.
-- Claim details now need `ALLOW_SNAPSHOT_ISOLATION ON` (script 010); a database without it fails the details read with `500`. With it on, every write also stores row versions in tempdb (small at these volumes; not measured). The seven queries are still separate round trips.
-- The endpoints have been verified with automated tests against throwaway LocalDB databases (SQL Server integration tests and `WebApplicationFactory` tests). The AI has **not** exercised the assessment, approval and payment endpoints manually against the `ProtectYou` database.
-- Exposure is per currency only: there is no exchange-rate data, so no total in one reporting currency, and no market breakdown (there is no market model). The list, the counts and the exposure are three separate requests, so a claim changing between them can make them disagree briefly.
-- The claim list's sort order is fixed and cannot be changed by the client. `ClaimStatus` is serialized as a number, not a name.
-- `OPTION (RECOMPILE)` on the two claim-list queries trades a small compile cost per call for plans that fit the supplied filters. This has not been measured at volume.
-- The schema scripts, including 007–010, have been verified only against the throwaway integration-test databases (created from scratch and re-run). Applying 007–010 to an existing `ProtectYou` database has **not** been verified (see Create the schema only).
-- Demo data comes from a separate one-file setup script that repeats the numbered schema scripts; nothing automatically checks the two stay in step (the copy was compared column-for-column, constraint-for-constraint and index-for-index on 2026-12-13).
-- The older repository list methods `GetClaimsByAdjusterAsync` and `GetClaimsByStatusAsync` are still unbounded (not paginated) and were deliberately left unchanged. The claim list endpoint uses the paginated `SearchAsync` instead.
-- Transient database errors (deadlock, timeouts) are returned as `503` for the client to retry; the server does not retry automatically. Deadlock classification is by error number and has not been provoked in a test (timeouts, unique violations and a missing database have).
-- Random `Guid` (`NEWID`-style) clustered primary keys cause index fragmentation at scale. This is acceptable for the assessment's data volumes.
-- The `/health` endpoint has been verified as healthy against LocalDB in Development. The failure response (`503`) has not yet been observed against an unreachable server.
-- The test projects use the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
-- LocalDB and Windows authentication are Windows-only; macOS and Linux use the Docker SQL Server (`docker-compose.yml`), which has not been run on this machine (Docker is not installed) and runs under emulation on Apple Silicon.
-- The API has no CORS policy. The Angular frontend reaches it through the Angular dev-server proxy in development (verified on 2026-12-13 with read-only `GET` calls through the proxy); serving the frontend from a different origin would need a CORS policy in the API. The production environment assumes the API is served on the same origin as the app.
-- An API process built before the list change returns no `claimantName`, `adjusterName`, `policyNumber` or `currencyCode`; the caseload then shows dashes, amounts without a currency and a notice, instead of guessing. **Rebuild and restart the API after pulling backend changes** (in Visual Studio: stop, then start, which rebuilds `bin\Debug`; or `dotnet run --project src/ProtectYou.API --launch-profile https`). Builds with `--artifacts-path` do not update `bin\Debug`.
-- `Policy.CurrencyCode` has no `CHECK` constraint, so the database accepts any three characters. Not changed (no schema change was requested); proposed: `CONSTRAINT CK_Policy_CurrencyCode CHECK (CurrencyCode LIKE '[A-Z][A-Z][A-Z]' COLLATE Latin1_General_BIN)` in a new numbered script plus the setup script. The frontend already treats a malformed code as missing.
-- Claims are not linked to a repairer, and the details API returns only user IDs for history actors and document uploaders. Claim details therefore names the claimant and adjuster but shows anyone else, including partner repairers, as "Other user (ID)". Returning names for these IDs from the details query would fix it.
+
+### Frontend
+
 - The API serializes UTC timestamps without an offset. The frontend reads them as UTC (`apiTimestamp` pipe) on claim details; the caseload's "Opened" date still uses the plain date pipe, so near midnight it can show the neighbouring day. Serializing with a `Z` in the API would remove the need for the pipe.
 - "Back to claims" returns to the plain caseload, not to the filters and page the adjuster came from (the browser's Back button does keep them).
 - The caseload's counts and list are two separate requests (each its own query), so a claim changed between them can make them disagree briefly.
-- The caseload was checked in a real browser (headless Chrome screenshots at 1440, 520 and 390 px wide, the latter rendered at Chrome's minimum of about 500 px) against an API built from this code and the `localhost` `ProtectYou` demo data, with read-only requests. There are no browser end-to-end tests.
-- `PaymentService`, `ClaimService` and `DocumentService` are unit-tested with `HttpTestingController` (URLs, methods, bodies, headers). The claim details actions, payments included, were also driven end to end in headless Chrome against the real API and a throwaway LocalDB copy of the demo data (2026-12-13); the user's `ProtectYou` database was not used. Their DTOs were written from the backend classes by hand, and nothing generates or checks them automatically against the API contract.
 - A disabled "Mark completed" explains itself only through a tooltip (`title`), which keyboard and screen-reader users may not get; the API's message is shown if they could submit anyway.
 - On narrow screens the payments table scrolls sideways inside its section rather than reflowing.
-- Demo claim CLM-2026-0009 is seeded PartiallyApproved although 10,000 of its 30,000 has already been paid, so the first payment write of any kind recalculates it to PartiallySettled (correct backend behaviour on inconsistent seed data). CLM-2026-0008 has a similar quirk (Approved but fully paid). The seed data was not changed.
+
+### Testing and verification
+
+- The details endpoint has no API-level tests (the status endpoint has API tests for rejected financial statuses and one manual transition), and `DevelopmentUserContext` has no tests; their HTTP status codes and response shapes are checked manually against LocalDB. The assessment, approval, payment and history endpoints have API tests for one end-to-end flow and selected errors; their rules are covered in depth by the SQL Server integration tests.
+- The endpoints have been verified with automated tests against throwaway LocalDB databases (SQL Server integration tests and `WebApplicationFactory` tests). The AI has **not** exercised the assessment, approval and payment endpoints manually against the `ProtectYou` database.
+- The test projects use the xUnit template's package versions (xUnit 2.5.3), which pull in `System.Net.Http` 4.3.0 and `System.Text.RegularExpressions` 4.3.0, both flagged with High-severity advisories. They are test-only and not shipped with the API; upgrading the test packages is pending.
+- The caseload was checked in a real browser (headless Chrome screenshots at 1440, 520 and 390 px wide, the latter rendered at Chrome's minimum of about 500 px) against an API built from this code and the `localhost` `ProtectYou` demo data, with read-only requests. There are no browser end-to-end tests.
+- `PaymentService`, `ClaimService` and `DocumentService` are unit-tested with `HttpTestingController` (URLs, methods, bodies, headers). The claim details actions, payments included, were also driven end to end in headless Chrome against the real API and a throwaway LocalDB copy of the demo data (2026-12-13); the user's `ProtectYou` database was not used. Their DTOs were written from the backend classes by hand, and nothing generates or checks them automatically against the API contract.
+
+### Operations
+
+- Transient database errors (deadlock, timeouts) are returned as `503` for the client to retry; the server does not retry automatically. Deadlock classification is by error number and has not been provoked in a test (timeouts, unique violations and a missing database have).
+- The `/health` endpoint has been verified as healthy against LocalDB in Development. The failure response (`503`) has not yet been observed against an unreachable server.
+- LocalDB and Windows authentication are Windows-only; macOS and Linux use the Docker SQL Server (`docker-compose.yml`), which has not been run on this machine (Docker is not installed) and runs under emulation on Apple Silicon.
+- The API has no CORS policy. The Angular frontend reaches it through the Angular dev-server proxy in development (verified on 2026-12-13 with read-only `GET` calls through the proxy); serving the frontend from a different origin would need a CORS policy in the API. The production environment assumes the API is served on the same origin as the app.
+- An API process built before the list change returns no `claimantName`, `adjusterName`, `policyNumber` or `currencyCode`; the caseload then shows dashes, amounts without a currency and a notice, instead of guessing. **Rebuild and restart the API after pulling backend changes** (in Visual Studio: stop, then start, which rebuilds `bin\Debug`; or `dotnet run --project src/ProtectYou.API --launch-profile https`). Builds with `--artifacts-path` do not update `bin\Debug`.
 
 ### Refactors considered and not done
 
@@ -1295,6 +1380,39 @@ The assessment describes ProtectYou as operating across six markets. The current
 Market-specific configuration, filtering, currency handling and access restrictions are deferred to a future iteration.
 
 The current implementation does not claim to provide market-level data isolation or authorization. These capabilities would require an explicit market model and corresponding business rules.
+
+## Future Scope (Roadmap)
+
+The summary's [What I would tackle next](#what-i-would-tackle-next) lists the top five items. This is the full plan. Each item says what it is, why it matters, and the main design idea.
+
+### Phase 1 — Multi-user system
+
+- **Claim intake (first notice of loss).** *What:* `POST /api/v1/claims` and a claimant-facing form. *Why:* today a claim can only come from the demo data, so the workbench cannot receive new work. *Design:* validate the policy (active, incident date within the cover period) and assign an adjuster when the claim is created; the claim starts as Submitted with its first history entry.
+- **Authentication and authorization.** *What:* sign-in with OpenID Connect (for example Entra ID) and the roles claimant, adjuster, partner repairer and supervisor; "my caseload" and the adjuster filter. *Why:* every access rule, and an adjuster's own workload, depends on knowing who the user is. *Design:* the Application layer only asks `IUserContext` for the user, so only `DevelopmentUserContext` is replaced, by one that reads the signed-in user's claims.
+- **Role-based UI flows.** *What:* an adjuster workbench, a claimant portal and a repairer portal. *Why:* each role needs a different view of the same claims. *Design:* one Angular app with route areas and guards per role, sharing components and API services, before considering separate apps.
+
+### Phase 2 — Complete the claims workflow
+
+- **Partner repairer assignment and messaging.** *What:* assign a repairer to a claim, and a message thread per claim with read status. *Why:* the brief names repairer communication, and repairs drive most motor and property costs. *Design:* a claim–repairer link and a message table; repairer estimates feed `RepairerEstimateAmount`; notifications are sent asynchronously through a transactional outbox ([ADR 0007](docs/adr/0007-sync-vs-async.md)).
+- **Information requests in Pending Information.** *What:* when moving a claim to Pending Information, the adjuster selects the documents or answers required. *Why:* the status says the claim is waiting, but not for what, and nobody is told. *Design:* request rows per claim; the claimant or repairer is notified and uploads against each request; when everything has arrived the claim returns to Under Review, or the adjuster is prompted to move it.
+- **Rejection with a required reason.** *What:* a reason is mandatory when a claim is rejected, and a decision notice goes to the claimant. *Why:* a rejection without a recorded reason cannot be explained or defended later. *Design:* a validator rule on the status request for Rejected, and the notice sent through the outbox.
+- **Supervisor approval limits (four-eyes rule).** *What:* approvals above an adjuster's authority go to a supervisor. *Why:* insurers limit how much one person can approve alone. *Design:* an authority limit per adjuster; an approval above it is recorded as pending supervisor sign-off instead of changing the claim's status.
+
+### Phase 3 — Insurer realities
+
+- **Markets and claim type (motor/property).** *What:* a market and a line of business on each claim. *Why:* the brief's six markets and two lines are not represented, so access, rules and reporting cannot differ by market. *Design:* per-market access, currency and rules; exposure per market, converted to a reporting currency with exchange rates.
+- **Workload prioritisation.** *What:* days open, overdue and SLA flags, and a sortable caseload. *Why:* an adjuster needs to see which claims need attention first. *Design:* computed columns in the list query, and a validated sort parameter on `GET /api/v1/claims`.
+- **Payment reversals and refunds.** *What:* undo a completed payment, or record money returned. *Why:* payments fail or are made in error after completion, and today Completed is final. *Design:* a reversing payment row linked to the original, so the settled amount is recalculated and the history stays complete.
+- **Documents.** *What:* background virus scanning, cloud storage, and delete or replace with an audit record. *Why:* uploaded files come from outside, and a local folder does not scale or survive a server move. *Design:* scanning after upload with the document marked pending until it passes; cloud storage (for example Azure Blob) behind the existing `IDocumentStorage`.
+- **Notifications by email or SMS.** *What:* messages to claimants, adjusters and repairers when a claim changes. *Why:* people currently have to check the workbench to learn anything. *Design:* written to the outbox in the same transaction as the claim change and sent by a background worker.
+
+### Engineering foundations (alongside the phases)
+
+- **Automated schema migrations.** *Why:* the numbered scripts are run by hand today. *Design:* DbUp running the existing numbered scripts in order and recording which have run.
+- **A CI pipeline.** *Why:* builds and tests only run on a developer's machine. *Design:* build, all tests and a vulnerable-package check on every push.
+- **Browser end-to-end tests.** *Why:* the main workflows are only checked in a browser by hand. *Design:* Playwright tests for the caseload, status, approval, payment and document flows.
+- **An ordering column for `ClaimHistory` and `ClaimPayment`.** *Why:* entries with the same timestamp can appear in either order, which makes two integration tests fail intermittently. *Design:* an increasing column (for example `BIGINT IDENTITY`) used in the `ORDER BY`.
+- **Observability and hosting.** *Why:* production support needs logs and traces that can be searched and followed across requests. *Design:* structured logging and OpenTelemetry tracing; a CORS policy and production hosting for the API and frontend.
 
 ## Assumptions
 

@@ -20,12 +20,12 @@ No CQRS, MediatR or event bus. The engineering standards state it directly: "A m
 ## Alternatives considered
 
 - **Microservices** (for example claims, payments, documents): rejected. The README calls distributed services "unjustified complexity for a single-team, single-database tool".
-- **A single project without layers:** [TO CONFIRM] no recorded discussion; the layered split was part of the setup instructions from the start.
+- **A single project without layers:** simpler for a two-page app, but HTTP, business rules and SQL would mix. The layers keep the claim rules testable without a database or web host, which the rule tests rely on.
 
 ## Consequences
 
 - One process to run, debug and test; transactions span claims, payments and history without distributed coordination.
 - Business rules live in one place (Application), so SQL and HTTP concerns cannot leak into them; Application has no dependency on Dapper or SQL Server.
-- No independent scaling or deployment of parts. If a part had to be split later, the Application interfaces are the seams. [TO CONFIRM] whether any split is foreseen.
+- No independent scaling or deployment of parts. If a part had to be split later, the Application interfaces are the seams. No split is planned. If load or team ownership ever demanded one, the first candidates would be document storage and repairer messaging: they have their own data and could run asynchronously (ADR 0007).
 
 *Sources: README "Solution Architecture"; journal §4 "Architecture Decisions"; standards §1–2 and §11 (scope).*

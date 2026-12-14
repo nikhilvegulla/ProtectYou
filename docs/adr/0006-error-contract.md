@@ -16,7 +16,7 @@ The frontend must react to specific failures (a concurrency conflict, a payment 
 ## Alternatives considered
 
 - **Automatic server retries of transient errors:** rejected for the reason above.
-- **Exceptions for expected outcomes:** [TO CONFIRM] not recorded as discussed; the `ServiceResult` pattern was part of the API conventions from Milestone 1.
+- **Exceptions for expected outcomes:** rejected. Validation failures, a claim that does not exist and a stale row version are normal outcomes in an adjuster's workflow, not failures. Services return them as values (`ServiceResult`), mapped to 400, 404 and 409 in one place. Exceptions are kept for genuine failures, which the global handler turns into 500 or 503. This keeps the control flow visible and the error contract in one place.
 
 ## Consequences
 

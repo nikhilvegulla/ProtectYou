@@ -12,7 +12,7 @@ Angular 19 with standalone components, strict TypeScript and strict templates, t
 
 ## Alternatives considered
 
-- **React (or Svelte):** the README records the trade-off: Angular is "heavier than React or Svelte for a small app, but the structure pays off for a form-heavy internal tool". [TO CONFIRM] any further comparison (for example team skills or Chubb's frontend estate).
+- **React (or Svelte):** the README records the trade-off: Angular is "heavier than React or Svelte for a small app, but the structure pays off for a form-heavy internal tool". I also know Angular better, so I could build the forms and dialogs faster within the time available. React would suit a smaller app, or a team already standardised on it; nothing outside the frontend depends on the choice.
 - **A state library (NgRx):** not used; the standards allow one only with a demonstrated requirement.
 
 ## Consequences

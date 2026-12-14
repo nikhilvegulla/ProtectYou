@@ -93,7 +93,7 @@ The brief is deliberately underspecified. Decomposition, service boundaries, dat
 5. **Build features as vertical slices** in priority order: caseload, then claim detail, then status transitions, then documents, then messaging. Each slice goes through repository, service, controller and UI.
 6. **Validate each slice** with a build and tests before moving on.
 
-Current position (2026-12-13): steps 1–4 are complete. Slices built end to end (API and Angular UI): the caseload (list, status counts and outstanding exposure per currency), claim details, status transitions, financial assessment and approval, payments (record, complete or fail) with history, and documents (upload, list, download). Not built: repairer communication, authentication and per-adjuster caseloads, markets and claim type.
+Current position (2026-12-14): steps 1–4 are complete. Slices built end to end (API and Angular UI): the caseload (list, status counts and outstanding exposure per currency), claim details, status transitions, financial assessment and approval, payments (record, complete or fail) with history, and documents (upload, list, download). Not built: repairer communication, authentication and per-adjuster caseloads, markets and claim type. On 2026-12-14 the claims controller was split into claims, payments and documents controllers, the Application helpers and service interfaces were moved out of `Services/`, and a schema reference with an ER diagram was added (`docs/database-schema.md`).
 
 ## 3. Initial Technology Decisions
 
@@ -160,7 +160,7 @@ This section keeps everything the earlier version of this list recorded, rewritt
 
 ## 6. Final Reflection
 
-**Pace.** The commits run from 2026-12-12 19:01 to 2026-12-13 19:06. That is far more than the brief's 2–3 hour target and its 5 hour cap. I can't say exactly how many hours I worked from the history: 27 of the 46 commits carry the times 11:54–11:55 on 2026-12-13, because I committed that work in one batch.
+**Pace.** The commits run from 2026-12-12 19:01 to the morning of 2026-12-14, with final refactors and documentation on 2026-12-14. That is far more than the brief's 2–3 hour target and its 5 hour cap. I can't say exactly how many hours I worked from the history: 27 of my commits carry the times 11:54–11:55 on 2026-12-13, because I committed that work in one batch.
 
 AI sped up the parts that are large but well defined. It scaffolded the four-project solution and the Angular 19 app. It wrote tests in volume: every status pair, the payment limits, concurrency races, and SQL Server tests on throwaway databases. The last full run was 577 backend tests and 154 frontend tests. It wrote and updated the README, the ADRs and this log. It ran investigations I would have done slower by hand, such as tracing the empty caseload columns to a stale build and the intermittent history test to equal timestamps.
 
@@ -1286,6 +1286,8 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 **Outcome:** Accepted; committed in `ccc2d79`.
 
+The [TO CONFIRM] points were completed by me on 2026-12-14; see the ADRs.
+
 ---
 
 ### 2026-12-13 — Rubric gap fixes, Phase 3: outstanding liability exposure
@@ -1374,7 +1376,7 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 | Tests after (no assertion changed) | Application 288/288, Infrastructure 237/237, API 52/52: **577/577** |
 | Swagger | Ran the built API in Development on port 5397 and read `/swagger/v1/swagger.json`: all 14 operations listed with the same paths and methods. The process was stopped afterwards. |
 
-**Outcome:** pending user review (uncommitted). Suggested commit message: "Split ClaimsController into claims, payments and documents controllers".
+**Outcome:** Accepted; committed in `df3935d`.
 
 ---
 
@@ -1411,7 +1413,7 @@ These were checked against the code and schema before writing: no script defines
 | Build | 0 errors. A full rebuild shows 3 warnings, all CS8765 in `tests/ProtectYou.Infrastructure.Tests/Fakes/FakeDatabase.cs`, a file this step did not touch; the same 3 appeared in the Step 1 baseline build. |
 | Tests (no assertion changed) | Application 288/288, Infrastructure 237/237, API 52/52: **577/577** |
 
-**Outcome:** pending user review (uncommitted). Suggested commit message: "Move Application helpers and service interfaces out of Services".
+**Outcome:** Accepted; committed in `df3935d` (together with the controller split).
 
 ---
 
@@ -1437,7 +1439,48 @@ These were checked against the code and schema before writing: no script defines
 | Mermaid diagram | Not rendered here; written in standard `erDiagram` syntax, so check that it renders on GitHub |
 | Builds and tests | Not run: no code or `.sql` file changed |
 
-**Outcome:** pending user review (uncommitted). Suggested commit message: "Add a database schema reference with an ER diagram".
+**Outcome:** Accepted; committed in `7d88355`.
+
+---
+
+### 2026-12-14 — Final documentation fixes: ADR open points and journal outcomes
+
+*In one line: The seven [TO CONFIRM] points in the ADRs replaced with my wording, and the last three journal outcomes closed.*
+
+**Prompt (summary):** documentation only. Replace every [TO CONFIRM] marker in `docs/adr` with text I supplied, word for word, adjusting only the surrounding grammar; update the ADR index's sentence about the markers; close the three open outcomes with commits `df3935d` and `7d88355`; note in the ADR entry that I completed the open points; update the pace sentences in the reflection and the current-position line; no code or `.sql` changes; do not commit.
+
+**What the AI did:**
+- ADRs 0001 (two places), 0003, 0004, 0006 and 0007 (two places): inserted my text. In 0003 and 0006 the old bullet also said no comparison or discussion was recorded, which my text contradicts, so the whole bullet was replaced. In 0003, 0006 and 0001 the text follows the existing bold label, so its first word starts in lower case. `docs/adr/README.md` now says the remaining alternatives were completed by me on 2026-12-14.
+- Journal: the outcomes of the controller split and helper moves now cite `df3935d`, and the schema reference cites `7d88355` (both commits checked with `git show`). Added one line to the ADR entry. Section 2's current position is dated 2026-12-14 and mentions the refactors and the schema reference. The reflection's pace paragraph now runs to 2026-12-14 and says "27 of my commits".
+
+**Verification:** a search of `docs/adr` for the marker text and a search of this journal for open "pending … review" outcomes both return nothing. No build or tests: no code changed.
+
+**Outcome:** pending my commit. Suggested commit message: "Resolve ADR open points and close journal outcomes".
+
+---
+
+### 2026-12-14 — README: quick start, troubleshooting, demo walkthrough and roadmap
+
+*In one line: The README's run instructions, setup notes and limitations checked against the real config files, plus a demo walkthrough, troubleshooting table and phased roadmap.*
+
+**Prompt (summary):** documentation only. Fix the summary's run instructions (prerequisites, development certificate, two terminals, a LocalDB line, the URLs to open); state the document-storage folder on every OS; say that `PROTECTYOU_TEST_SQLSERVER` is required on macOS and Linux; link the API section from "Run the API"; add a 5-minute demo walkthrough using only the prepared demo claims, a troubleshooting table built from existing text, two new limitations, grouped Known Limitations, and a phased "Future Scope (Roadmap)" behind a top-5 "What I would tackle next". Check every command, path, port and setting against the files; invent nothing; do not commit.
+
+**What the AI did:**
+- Checked against the files: `appsettings*.json` (connection strings, empty `DocumentStorage:RootPath`, `DevelopmentUser:UserId`), `launchSettings.json` (ports 7097 and 5239, `swagger` launch URL), `proxy.conf.json` (`/api` → `https://localhost:7097`, `"secure": false`), `angular.json` (`proxyConfig`), `docker-compose.yml` and `.env.example` (port 14333, `SQLSERVER_PORT`), the storage default in Infrastructure's `ServiceCollectionExtensions` (`Environment.SpecialFolder.LocalApplicationData` + `ProtectYou/Documents`), the test fixture's LocalDB default, `/health` in `HealthCheckExtensions`, the Node versions Angular 19 supports (`^18.19.1 || ^20.11.1 || >=22.0.0`), and the installed SDK and runtimes (SDK 9.0.318, runtimes 8.0.31 and 9.x).
+- Two corrections to the brief, both reported to the author:
+  - On macOS, .NET 8 maps `LocalApplicationData` to `~/Library/Application Support`, not `~/.local/share` (Microsoft's ".NET 8 breaking change: GetFolderPath behavior on Unix"). The README gives the macOS path that way. Not run on a Mac.
+  - A 9.x SDK builds `net8.0`, but running needs the .NET 8 runtime (the projects set no roll-forward). The prerequisites line says so.
+- Demo walkthrough: claims and actions only from the existing demo-data table. Values were read from the setup script (`CLM-2026-0005`: claimed 3,100, liability 2,900; `CLM-2026-0007`: approved 5,400), and the button labels and messages from the Angular templates (Update status, Edit assessment, Partially approve, Record payment, "Upload a document", "Payments cannot be recorded against a rejected claim."). Checked that no status rule applies to uploads, so step 6 says documents can still be uploaded on a rejected claim.
+- Troubleshooting: seven rows, each taken from existing README text (connection, stale build, locked DLLs, certificate and the Linux `http` profile, port 14333, `ActingUserId`, script 010). Checked that every write service, uploads included, uses the acting-adjuster check.
+- Known Limitations: the 38 existing bullets placed under eight headings by a script that failed if any bullet was left unplaced; none were exact duplicates, so none were merged. Two bullets added (no claim intake; rejection reason optional, confirmed in `UpdateClaimStatusRequestValidator` and by the absence of `POST /api/v1/claims`).
+- Summary: "Known gaps" reranked to match the roadmap (claim intake first, information requests added, sorting moved into smaller gaps); "What I would tackle next" cut to the five requested items with a link to the new "Future Scope (Roadmap)" section before Assumptions.
+- A script checked that every in-page link in the README resolves to a heading.
+
+**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+
+**Verification:** documentation only; no build or tests. Not run: the Docker path, the macOS and Linux paths, and the walkthrough itself as one sequence (its steps match behaviour verified in earlier entries).
+
+**Outcome:** pending my commit. Suggested commit message: "README: working quick start, troubleshooting, demo walkthrough and roadmap".
 
 ---
 
