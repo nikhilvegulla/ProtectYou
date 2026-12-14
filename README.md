@@ -155,24 +155,29 @@ ProtectYou/
 │   └── adr/                       Architecture Decision Records 0001–0007 and an index
 ├── src/
 │   ├── ProtectYou.API/
-│   │   ├── Controllers/           ClaimsController (all claim, financial, payment and history endpoints)
+│   │   ├── Controllers/           ClaimsController (list, counts, exposure, details, status, assessment, approval, history),
+│   │   │                          ClaimPaymentsController, ClaimDocumentsController, and ClaimsControllerBase (shared error mapping)
 │   │   ├── Identity/              DevelopmentUserContext + DevelopmentUserOptions (configured development user)
 │   │   ├── Middleware/            GlobalExceptionHandler (unhandled exceptions to ProblemDetails)
 │   │   ├── Extensions/            HealthCheckExtensions, IdentityExtensions, ErrorHandlingExtensions
 │   │   └── Program.cs             Composition root; also declares `public partial class Program` for tests
 │   ├── ProtectYou.Application/
-│   │   ├── Interfaces/            IUnitOfWork, IUserContext
-│   │   │   └── Repositories/      IUserRepository, IPolicyRepository, IClaimRepository,
-│   │   │                          IClaimHistoryRepository, IClaimPaymentRepository, IDocumentRepository
+│   │   ├── Interfaces/            IUnitOfWork, IUserContext, IDocumentStorage
+│   │   │   ├── Repositories/      IUserRepository, IPolicyRepository, IClaimRepository,
+│   │   │   │                      IClaimHistoryRepository, IClaimPaymentRepository, IDocumentRepository
+│   │   │   └── Services/          IClaimService, IClaimDetailsService, IClaimStatusService,
+│   │   │                          IClaimFinancialService, IClaimPaymentService, IClaimDocumentService
 │   │   ├── Rules/                 ClaimStatusTransitions (lifecycle matrix, manually settable statuses), ClaimStatusRequirements
 │   │   │                          (amount conditions per status), ClaimSettlement (settled/remaining amounts,
-│   │   │                          settlement status), ClaimFinancialRules (assessable/payable statuses, approval status)
-│   │   ├── Services/              IClaimService/ClaimService (list), IClaimDetailsService/ClaimDetailsService
-│   │   │                          (details, history), IClaimStatusService/ClaimStatusService,
-│   │   │                          IClaimFinancialService/ClaimFinancialService (assessment, approval),
-│   │   │                          IClaimPaymentService/ClaimPaymentService (record, list); internal helpers:
-│   │   │                          ClaimErrors, UnitOfWorkTransactions, ActingAdjuster, ClaimHistoryEntries, ClaimMappings,
-│   │   │                          ClaimStatusInvariant
+│   │   │                          settlement status), ClaimFinancialRules (assessable/payable statuses, approval status),
+│   │   │                          ClaimStatusInvariant (last check before a derived status is saved)
+│   │   ├── Services/              Service implementations only: ClaimService (list, counts, exposure), ClaimDetailsService
+│   │   │                          (details, history), ClaimStatusService, ClaimFinancialService (assessment, approval),
+│   │   │                          ClaimPaymentService (record, list, payment status), ClaimDocumentService
+│   │   ├── Common/                Internal workflow helpers: UnitOfWorkTransactions (run in one transaction),
+│   │   │                          ActingAdjuster (current-user check), ClaimHistoryEntries (audit entry format)
+│   │   ├── Errors/                ClaimErrors (the ServiceError for each code)
+│   │   ├── Mappings/              ClaimMappings (entities to response DTOs)
 │   │   ├── DTOs/                  List: ClaimListQuery, ClaimListCriteria, ClaimListItem, PagedResult<T>
 │   │   │                          Details: ClaimDetails, ClaimUserSummary, ClaimPolicySummary, ClaimPaymentSummary,
 │   │   │                          ClaimPaymentItem, ClaimDocumentItem, ClaimHistoryItem
@@ -379,8 +384,8 @@ ProtectYou.API ──────────► ProtectYou.Application ──�
 
 | Project | Responsibility |
 |---|---|
-| **ProtectYou.API** | ASP.NET Core host: controllers, middleware, API configuration, Swagger/OpenAPI, dependency-injection composition root (`Program.cs`). |
-| **ProtectYou.Application** | Use-case layer: service interfaces and implementations, DTOs, validators, application-level workflows and the claim business rules (`Rules/`: lifecycle matrix, amount requirements per status, settlement amounts). Defines the repository, unit-of-work and current-user interfaces that Infrastructure and the API implement. |
+| **ProtectYou.API** | ASP.NET Core host: controllers (one per resource: claims, claim payments, claim documents; all on `api/v1/claims` and sharing one error mapping in `ClaimsControllerBase`), middleware, API configuration, Swagger/OpenAPI, dependency-injection composition root (`Program.cs`). |
+| **ProtectYou.Application** | Use-case layer: service interfaces (`Interfaces/Services/`) and implementations (`Services/`), shared workflow helpers (`Common/`), error definitions (`Errors/`), entity-to-DTO mappings (`Mappings/`), DTOs, validators, application-level workflows and the claim business rules (`Rules/`: lifecycle matrix, amount requirements per status, settlement amounts). Defines the repository, unit-of-work and current-user interfaces that Infrastructure and the API implement. |
 | **ProtectYou.Core** | Domain: entities, enums and domain constants. Has no project or infrastructure dependencies. |
 | **ProtectYou.Infrastructure** | SQL Server integration: connection factory, Dapper repository implementations and DI registration for data access. |
 | **ProtectYou.Application.Tests** | xUnit unit tests for the claim list (`ClaimListQueryValidator`, `ClaimService`, `PagedResult<T>`), the lifecycle matrix (all 11 allowed and all 53 other status pairs), the amount requirements, settlement calculations and settlement status, the assessable, approvable and payable statuses, the approval status, the status, assessment, approval and payment request validators (negative, zero and over-precise amounts), `ServiceResult<T>` and the `AddApplication()` registration lifetimes. Only the pure rules are unit-tested; the services are covered by the SQL Server integration tests in `ProtectYou.Infrastructure.Tests`. One hand-written fake (`FakeClaimRepository`); no mocking library. |
@@ -592,6 +597,8 @@ Other simplifications:
 | POST | `/api/v1/claims/{claimId}/documents` | Upload one PDF, JPG or PNG (at most 10 MB) as `multipart/form-data`, field `file` | `201` document metadata, `400` missing, empty, too large, wrong type or content, `404` claim not found |
 | GET | `/api/v1/claims/{claimId}/documents` | The claim's documents, newest first (metadata only) | `200`, `400` invalid ID, `404` claim not found |
 | GET | `/api/v1/claims/{claimId}/documents/{documentId}/download` | The document's file as an attachment | `200` file, `400` invalid IDs, `404` `DocumentNotFound` (unknown, or another claim's document) or `DocumentFileMissing` |
+
+The endpoints are served by three controllers that share the `api/v1/claims` route prefix: `ClaimsController` (list, status counts, exposure, details, status, assessment, approval, history), `ClaimPaymentsController` (the three payment endpoints) and `ClaimDocumentsController` (the three document endpoints). Swagger groups them under those three names.
 
 **Error responses.** `400` is an RFC 7807 `ValidationProblemDetails` (`application/problem+json`) with `errors` keyed by field. `404` and `409` are RFC 7807 `ProblemDetails` (`application/problem+json`) with a stable `code` extension so the client can react without parsing text:
 
@@ -1052,7 +1059,7 @@ The request body is limited to 11 MB (10 MB plus 1 MB for the multipart framing)
 - Status changes are a **transition command**, not a `PATCH` of a status field; the server validates legality.
 - DTOs only; database entities are never exposed directly.
 - Status codes: `400` invalid request, `404` not found, `409` business rule or state conflict, `500` unexpected error.
-- Application services return `ServiceResult<T>`: a value, validation errors keyed by field, or a `ServiceError` (code, title, detail) for not found or conflict. They do not throw for expected outcomes. `ClaimsController` maps them to `200`/`400`/`404`/`409`.
+- Application services return `ServiceResult<T>`: a value, validation errors keyed by field, or a `ServiceError` (code, title, detail) for not found or conflict. They do not throw for expected outcomes. The claim controllers map them to `200`/`400`/`404`/`409` through one shared method, `ClaimsControllerBase.ToErrorResult`.
 - OpenAPI document served by Swagger UI at `/swagger` in Development.
 
 ## Database Design
@@ -1270,6 +1277,13 @@ The ranked summary is in [Known gaps](#known-gaps). Out of scope for this submis
 - A disabled "Mark completed" explains itself only through a tooltip (`title`), which keyboard and screen-reader users may not get; the API's message is shown if they could submit anyway.
 - On narrow screens the payments table scrolls sideways inside its section rather than reflowing.
 - Demo claim CLM-2026-0009 is seeded PartiallyApproved although 10,000 of its 30,000 has already been paid, so the first payment write of any kind recalculates it to PartiallySettled (correct backend behaviour on inconsistent seed data). CLM-2026-0008 has a similar quirk (Approved but fully paid). The seed data was not changed.
+
+### Refactors considered and not done
+
+- **Audit columns (`CreatedBy` / `UpdatedBy`) on `Claim`:** not added. Every claim change made through the API is already recorded in `ClaimHistory` with the acting user (`ActionTakenBy`) and a UTC timestamp (`ActionTakenOn`, default `SYSUTCDATETIME()`). The columns would need a schema change and a backfill late in the assessment.
+- **Running the claim-detail reads in parallel:** rejected. The reads share one connection inside a SNAPSHOT transaction so the response is one consistent view. One `SqlConnection` cannot run commands concurrently, and separate connections would lose that consistency. The better future option is a single round trip with Dapper `QueryMultiple`.
+- **The history insert loop in `ClaimFinancialService`:** it inserts at most two entries inside one transaction, so it is not a performance issue. A multi-row insert is a possible tidy-up.
+- **Reordering repository methods into CRUD order:** cosmetic; skipped to keep the diff focused.
 
 ### Known Limitation: Multi-Market Support
 

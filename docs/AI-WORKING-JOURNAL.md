@@ -2,7 +2,69 @@
 
 This journal records how AI assistance was used while building the ProtectYou Claims Workbench: what was asked, what the AI produced, what was accepted, rejected or changed, and how the results were checked.
 
-Only real interactions and verified outcomes are recorded. Sections without entries say so explicitly.
+Only real interactions and verified outcomes are recorded. The summary and sections 1–6 read in about ten minutes; the full log of every task and every test run is in the appendices.
+
+## Contents
+
+- [Collaboration Summary](#collaboration-summary)
+- [1. Assessment Overview](#1-assessment-overview) · [2. Problem Decomposition Approach](#2-problem-decomposition-approach) · [3. Initial Technology Decisions](#3-initial-technology-decisions) · [4. Architecture Decisions](#4-architecture-decisions)
+- [5. AI Suggestions Rejected or Modified](#5-ai-suggestions-rejected-or-modified)
+- [6. Final Reflection](#6-final-reflection)
+- [Appendix A: Detailed Interaction Log](#appendix-a-detailed-interaction-log) (every task, oldest first)
+- [Appendix B: Implementation Validation and Testing](#appendix-b-implementation-validation-and-testing) (commands and exact results)
+
+## Collaboration Summary
+
+### a) Tools
+
+- **Grok Build**: AI coding agent working in the repository. The log records it for the 2026-12-12 work.
+- **Claude Code** (VS Code extension): AI coding agent working in the repository from the 2026-12-13 repository review onwards.
+- **`.cursor/` rules and skill**: my engineering standards saved as a skill (`.cursor/skills/protectyou-engineering-standards/SKILL.md`), and an always-applied rule (`.cursor/rules/engineering-standards.mdc`) that makes the agent load them for every change and holds my review workflow.
+- **Claude (claude.ai)**: used on 2026-12-13 for independent reviews of the repo against the assessment brief, rubric scoring, a review of this journal, and writing prompts for the coding agent.
+
+### b) How I worked
+
+I set the standards first ([Engineering standards adopted](#2026-12-12--engineering-standards-adopted)). Then, for each task: the AI inspected the code and proposed a plan; I added required changes or chose between its options; it built and ran the tests and reported exact counts; I reviewed; I committed. On 2026-12-12 I set two standing instructions ([README aligned with the standards; review workflow agreed](#2026-12-12--readme-aligned-with-the-standards-review-workflow-agreed)):
+
+> 1. Update the README and related documents, including this journal, with every change.
+> 2. Do not commit until the user has reviewed the changes.
+
+I did not always keep to my own loop. I committed the AutoMapper change (`12e47c2`) before any build had run. I committed Milestones 2 and 3 and their follow-ups as the batch of 27 commits made at 11:54–11:55 on 2026-12-13, so the history does not show the order the work was built in.
+
+### c) Where I directed the AI
+
+- **Claims list plan.** I approved it only with required changes: `long` OFFSET arithmetic tested with `int.MaxValue`, literal LIKE escaping for `%`, `_`, `[` and `\`, a fixed sort, and `adjusterId` documented as a filter, not authorization. The `int.MaxValue` page returns an empty page with correct totals from real SQL Server ([Milestone 1: Claims Listing API (GET /api/v1/claims)](#2026-12-12--milestone-1-claims-listing-api-get-apiv1claims)).
+- **"RowVersion alone is not sufficient."** I asked for locking so two simultaneous payments cannot both pass the limit check. The AI locks the claim row (`UPDLOCK`) first, and a test shows a second payment waits and then fails against the new total ([Milestone 3: Financial assessment, approval, payments and history](#2026-12-13--milestone-3-financial-assessment-approval-payments-and-history)).
+- **Status endpoint bypass.** I noticed `POST …/status` could set Approved or Settled directly and skip the approval and payment workflows. It now accepts only the manual moves; the change is recorded as breaking ([Status endpoint restricted to manual workflow transitions](#2026-12-13--status-endpoint-restricted-to-manual-workflow-transitions)).
+- **Nine requests per page load.** I saw them in the Network tab and asked why. The first caseload asked for one count per status; one `status-counts` endpoint brought a page load down to two requests ([One status-counts request instead of eight](#2026-12-13--one-status-counts-request-instead-of-eight)).
+- **Empty columns and wrong currency.** When they were still missing after the AI's fixes, I asked it to inspect the live response before changing more UI. That found my API was running an old build; there was no code defect ([Investigation: names and currency still missing in the caseload](#2026-12-13--investigation-names-and-currency-still-missing-in-the-caseload)).
+- **Current user.** I asked whether the logged-in user could live in something like a static `AppContext`. The AI argued against it: a static is shared across concurrent requests, cannot be swapped in tests and breaks my standards' no-global-state rule, and `AppContext` clashes with `System.AppContext`. I agreed to a scoped `IUserContext` with a configured development user ([Current user as IUserContext; test fakes removed](#2026-12-13--current-user-as-iusercontext-test-fakes-removed)).
+- **Development database.** The AI recommended LocalDB to match the README for reviewers. I chose `localhost`, because that is where my database is ([Development connection string moved to localhost](#2026-12-13--development-connection-string-moved-to-localhost)).
+
+### d) Where I overrode the AI, and what it cost
+
+- **Throwaway test database.** On 2026-12-12 I declined it and chose not to touch any database. As a result, commit and rollback were proven only with fake ADO.NET objects. Later that evening the database-tables task added 30 SQL Server integration tests on a throwaway LocalDB database, and I accepted them when I committed `9d01077`. On 2026-12-13 I chose to run the list API tests that way too. So I changed my mind: the approach I first declined became how every integration and API test runs. The log does not record why.
+- **"Fewer tests, manual LocalDB."** I had the AI delete its in-memory fakes and the service and API tests built on them. The coverage lost: the list API's cancellation-token and "repository not called on a 400" checks; the `AddApplication_ResolvesClaimService…` test; every automated API-level check of the details and status endpoints; any test of `DevelopmentUserContext`. Later entries added API tests for the status endpoint and for error shapes, but the README still lists the details endpoint and `DevelopmentUserContext` as without API-level tests.
+- **Skipped checks.** On 2026-12-12 I skipped watching `/health` fail, so its `503` response has still never been observed. I skipped the test-package upgrade, so the test projects still use xUnit 2.5.3 and Test SDK 17.8.0, which pulled in two High advisories in test-only packages; the vulnerability check has not been run again. I also told the AI not to stop the API it had started, so later builds had to go to a separate folder because the files were locked.
+- **Adjuster filter.** I rejected a new adjusters endpoint and deferred the filter. The README ranks "no authentication or per-adjuster caseload" as the top known gap.
+
+### e) Where the AI was wrong
+
+| Date | What the AI got wrong | Caught by | Impact | Link |
+|---|---|---|---|---|
+| 2026-12-12 | Stopped the wrong process, so `/health` ran a query against LocalDB against my instruction, then misread the response | The AI itself (startup log) | One read-only `SELECT 1` | [Section 5](#caught-by-tests-or-by-the-ais-own-checks) |
+| 2026-12-12 | Delivered the AutoMapper change without a build and stated the wrong `IMapper` lifetime | Tests (next task's build) | I committed a test project that did not compile (`12e47c2`) | [Database models and AutoMapper](#2026-12-12--database-models-and-automapper) |
+| 2026-12-12 | `[Produces("application/json")]` replaced `application/problem+json` on `400` responses | Tests (11 API tests) | Fixed before commit | [Milestone 1: Claims Listing API (GET /api/v1/claims)](#2026-12-12--milestone-1-claims-listing-api-get-apiv1claims) |
+| 2026-12-12 | List order relied on `CreatedOn` alone, which two claims can share | Tests (one failed run) | `ClaimNumber` added as a tie-breaker | [Database tables, entities and Dapper repositories](#2026-12-12--database-tables-entities-and-dapper-repositories) |
+| 2026-12-13 | Advised "restart the API" without saying it must also be rebuilt | Me (the columns were still empty), then the AI's investigation | A second round of UI changes for a problem that was not in the code | [Investigation: names and currency still missing in the caseload](#2026-12-13--investigation-names-and-currency-still-missing-in-the-caseload) |
+| 2026-12-13 | Caseload table wider than its panel; then fixed widths that clipped the View column | The AI itself (screenshots) | Fixed before commit | [Claims caseload (first frontend feature)](#2026-12-13--claims-caseload-first-frontend-feature), [Caseload review fixes and refinements](#2026-12-13--caseload-review-fixes-and-refinements) |
+| 2026-12-13 | Empty cell in the financial grid; unstyled radio buttons; misaligned action cells | The AI itself (screenshots) | Fixed before commit | [Claim details page (second frontend feature)](#2026-12-13--claim-details-page-second-frontend-feature), [Payments on claim details (record payment, payment status)](#2026-12-13--payments-on-claim-details-record-payment-payment-status) |
+| 2026-12-13 | Approval buttons touching; dialog hint running into its label | Me (screenshots) | Fixed in one shared rule | [Claim details refinements: alignment, payment form defaults, newest-first history](#2026-12-13--claim-details-refinements-alignment-payment-form-defaults-newest-first-history) |
+| 2026-12-13 | Faults in its own frontend tests: a timing-sensitive dialog test, totals read as joined text, an edit script that failed silently on `€` | Tests and the AI's repeated runs | Fixed before commit | [Claim details workflow actions (status, assessment, approval)](#2026-12-13--claim-details-workflow-actions-status-assessment-approval), [Payments on claim details (record payment, payment status)](#2026-12-13--payments-on-claim-details-record-payment-payment-status) |
+| 2026-12-13 | Component stylesheets over the 4 kB budget | Tests (`ng build` warning) | Duplicates merged or components split | [Claim details page (second frontend feature)](#2026-12-13--claim-details-page-second-frontend-feature) |
+| 2026-12-13 | The file-upload error key was `File` or `file` depending on binding | Tests (first API run) | Key fixed to `file` | [Document management (basic), end to end](#2026-12-13--document-management-basic-end-to-end) |
+| 2026-12-12 to 2026-12-13 | Journal and README statements went out of date (three found in the repo review; "Planned", "not built" and the like later) | The AI's repo review; later an independent review against the rubric | Two clean-up passes | [Repository review against the assessment brief](#2026-12-13--repository-review-against-the-assessment-brief), [Rubric gap fixes, Phase 1: documentation accuracy](#2026-12-13--rubric-gap-fixes-phase-1-documentation-accuracy) |
+| 2026-12-13 | The Docker setup was written but never run (Docker is not installed here) | The AI itself (said so in the README) | The macOS and Linux path is unverified | [Rubric gap fixes, Phase 4: repo hygiene and running on any machine](#2026-12-13--rubric-gap-fixes-phase-4-repo-hygiene-and-running-on-any-machine) |
 
 ---
 
@@ -39,7 +101,7 @@ Current position (2026-12-13): steps 1–4 are complete. Slices built end to end
 |---|---|---|
 | Backend | ASP.NET Core, .NET 8 | Allowed by the brief; strong fit for a transactional, relational domain. `net8.0` was already the target of the initial Visual Studio project and was kept. |
 | Data access | Dapper + Microsoft.Data.SqlClient | Explicit, reviewable SQL for a filter-heavy caseload. No migrations; schema is hand-written. |
-| Database | SQL Server LocalDB | Relational integrity, transactions, `rowversion` concurrency, zero-install on Windows. |
+| Database | SQL Server | Relational integrity, transactions, `rowversion` concurrency. LocalDB was the first plan; development now uses a default instance on `localhost`, the automated tests use throwaway LocalDB databases, and `docker-compose.yml` adds a container for macOS and Linux (not yet run). |
 | Frontend | Angular 19 | Opinionated structure for a form-heavy, route-heavy internal tool. Version set by the engineering standards. Built in `src/ProtectYou.Web/`. |
 | API docs | Swashbuckle (Swagger) | Already used by the initial project; OpenAPI output can drive a generated Angular client. |
 
@@ -57,11 +119,70 @@ Current position (2026-12-13): steps 1–4 are complete. Slices built end to end
 
 ---
 
-## 5. AI Interaction Log
+## 5. AI Suggestions Rejected or Modified
 
-Tool: AI coding agent in Grok Build, working directly in the repository.
+This section keeps everything the earlier version of this list recorded, rewritten in my voice and sorted by who caught or changed it.
+
+### Caught or changed by me
+
+- **Claims Listing API plan (2026-12-12).** I approved the AI's plan only with required changes, and all were implemented: `long` OFFSET arithmetic with an `int.MaxValue` page-number test; `AdjusterId` documented as a development filter, not authorization; literal LIKE escaping checked for `%`, `_`, `[` and `\`; the fixed sort `CreatedOn DESC, ClaimNumber DESC`; the existing unbounded list methods left alone; cancellation tokens passed through every layer ([Milestone 1: Claims Listing API (GET /api/v1/claims)](#2026-12-12--milestone-1-claims-listing-api-get-apiv1claims)).
+- **Milestone 2 brief (2026-12-13).** My brief had three problems, which the AI found and put to me:
+  - It referred to an "existing development identity stub", but none existed. The AI asked instead of inventing one; I chose the `X-Adjuster-Id` header design. I later changed it to a configured development user with the header as a Development-only override ([Current user as IUserContext; test fakes removed](#2026-12-13--current-user-as-iusercontext-test-fakes-removed)).
+  - Its matrix-only rule would have let a status contradict the amounts in my standards. I chose to add amount requirements.
+  - Its request had a `reason` with nowhere to store it. The AI added `ClaimHistory.Reason` (script 007) without asking separately. I reviewed it when the batch was committed; script 007 is commit `1822017`.
+- **Status endpoint bypass (2026-12-13).** I saw that `POST …/status` could set the approval and settlement statuses directly. I had it restricted to the manual moves, so those statuses come only from the approval and payment endpoints ([Status endpoint restricted to manual workflow transitions](#2026-12-13--status-endpoint-restricted-to-manual-workflow-transitions)).
+- **Payment concurrency (2026-12-13).** I told the AI that "RowVersion alone is not sufficient" for the cumulative payment limit and asked for a locking strategy ([Milestone 3: Financial assessment, approval, payments and history](#2026-12-13--milestone-3-financial-assessment-approval-payments-and-history)).
+- **Nine requests for one page (2026-12-13).** I saw nine `claims` calls in the Network tab for one caseload load; the fix was one status-counts endpoint ([One status-counts request instead of eight](#2026-12-13--one-status-counts-request-instead-of-eight)).
+- **Empty columns and wrong currency (2026-12-13).** I reported them twice, and the second time asked for the live response to be checked before any more UI changes ([Investigation: names and currency still missing in the caseload](#2026-12-13--investigation-names-and-currency-still-missing-in-the-caseload)).
+- **Spacing defects (2026-12-13).** I sent screenshots of touching approval buttons and a hint running into a label; the AI fixed them in one shared rule ([Claim details refinements: alignment, payment form defaults, newest-first history](#2026-12-13--claim-details-refinements-alignment-payment-form-defaults-newest-first-history)).
+- **Repeated test runs (2026-12-13).** I stopped a loop of integration runs the AI started to capture an intermittent failure. It then found the cause by reading the code ([Payment status lifecycle](#2026-12-13--payment-status-lifecycle)).
+
+### Caught by tests or by the AI's own checks
+
+- **Microsoft.Data.SqlClient version (2026-12-12).** `dotnet add package` without a version installed 8.0.0. On `net8.0`, 8.0.0 pulls in .NET 10 runtime packages (for example System.Text.Json 10.0.15 and Microsoft.Extensions.* 10.0.15). The AI compared the nuspec dependency groups of 6.1.x, 7.1.2 and 8.0.0 and pinned 7.1.2, the newest release whose `net8.0` dependencies are all 8.x. It also avoids the Azure.Identity chain in 6.1.x.
+- **README terminal statuses (2026-12-12).** The first README, carried over from my planning notes, said "Closure and cancellation are statuses". My standards have no Closed or Cancelled status; Rejected and Settled are terminal. The AI corrected the README and removed the assumption "status transitions are constrained", because the transitions are now specified.
+- **Unintended database query (2026-12-12).** When restarting the API to test `/health` against `localhost`, the AI stopped only the PowerShell wrapper of the earlier instance, so its `dotnet` process kept port 5299. The new instance could not bind, and `/health` was answered by the old instance, which ran `SELECT 1;` against LocalDB against my "don't touch any database" choice. The query was read-only. The AI first misread the Healthy response, then found the cause in the startup log ("address already in use"). Its lesson: confirm which process owns the port, and stop the real `dotnet` process, before reusing it.
+- **AutoMapper change without a build (2026-12-12).** The task ended without a build or test run, and its journal entry and the README said `IMapper` was a singleton. I committed it as `12e47c2`. The next task's build showed the test project did not compile (AutoMapper 15 constructor change), 9 DI tests failed (no `ILoggerFactory` in a bare `ServiceCollection`) and one test asserted the wrong lifetime (AutoMapper registers `IMapper` as transient). Fixed in the Claims Listing API task. Its lesson: never describe library behaviour, such as service lifetimes, without a test run, and say clearly when a change has not been built.
+- **`[Produces("application/json")]` (2026-12-12).** It overrode the `application/problem+json` type of `400` responses. The API tests caught it (11 failures) and the attribute was removed.
+- **Later items** are in the table in [Where the AI was wrong](#e-where-the-ai-was-wrong).
+
+### AI recommendations I declined
+
+- **Throwaway integration-test database (2026-12-12).** The AI recommended tests that create a temporary database to prove commit and rollback against real SQL Server. I chose not to touch any database, so commit and rollback were proven only with fake ADO.NET objects. I changed my mind later the same evening: see [Where I overrode the AI](#d-where-i-overrode-the-ai-and-what-it-cost).
+- **Running the schema scripts against `ProtectYou` (2026-12-12).** I skipped it, so the scripts were run only against throwaway test databases at that point.
+- **Further runtime checks (2026-12-12).** I skipped three steps: calling `/health` with the default `localhost` configuration to see the failure response; stopping the API process the AI had started; and upgrading the test project's packages to clear a vulnerability advisory (see Appendix B).
+- **Fewer tests (2026-12-13).** The AI had built in-memory fakes for service and API tests. I chose "Fewer tests, manual LocalDB" ([Current user as IUserContext; test fakes removed](#2026-12-13--current-user-as-iusercontext-test-fakes-removed)).
+- **`GET /api/v1/adjusters` (2026-12-13).** The AI recommended it for the caseload's adjuster filter. I rejected it and deferred the filter ([Claims caseload (first frontend feature)](#2026-12-13--claims-caseload-first-frontend-feature)).
+- **LocalDB for development (2026-12-13).** The AI recommended LocalDB to match the README for reviewers; I chose `localhost`, where my database is ([Development connection string moved to localhost](#2026-12-13--development-connection-string-moved-to-localhost)).
+- **Proposals with no decision recorded:** a `CHECK` constraint on `Policy.CurrencyCode` ([Investigation: names and currency still missing in the caseload](#2026-12-13--investigation-names-and-currency-still-missing-in-the-caseload)) and an increasing tie-break column for history order ([Payment status lifecycle](#2026-12-13--payment-status-lifecycle)). Neither has been built.
+
+---
+
+## 6. Final Reflection
+
+**Pace.** The commits run from 2026-12-12 19:01 to 2026-12-13 19:06. That is far more than the brief's 2–3 hour target and its 5 hour cap. I can't say exactly how many hours I worked from the history: 27 of the 46 commits carry the times 11:54–11:55 on 2026-12-13, because I committed that work in one batch.
+
+AI sped up the parts that are large but well defined. It scaffolded the four-project solution and the Angular 19 app. It wrote tests in volume: every status pair, the payment limits, concurrency races, and SQL Server tests on throwaway databases. The last full run was 577 backend tests and 154 frontend tests. It wrote and updated the README, the ADRs and this log. It ran investigations I would have done slower by hand, such as tracing the empty caseload columns to a stale build and the intermittent history test to equal timestamps.
+
+Three things slowed me down. The stale-build problem took two rounds: first UI changes, then the investigation that showed my API had never been rebuilt. The history-order test failed now and then from the payment work onwards. I stopped one loop of runs, and the fix, a schema change, is still not made. The documentation grew longer than a reviewer needs: the README needed a one-screen summary on top, and this journal needed this restructure.
+
+**Quality.** I trust the code that real SQL Server tests cover most. The payment lock test holds the claim's update lock on another connection and shows a second payment waits, then fails against the new total. The idempotency tests race five requests with one key and get one payment. The snapshot test for claim details was shown to fail when the read went back to READ COMMITTED. I trust least what has no API-level test: the claim details endpoint as a whole and `DevelopmentUserContext`. The `/health` failure response and deadlock handling have never been observed, the 11 MB upload limit has no test, the Docker path has never run, and there are no browser end-to-end tests.
+
+**Where the AI needed correcting.** Tests caught most of its code mistakes: the AutoMapper break, the `[Produces]` attribute, the ordering tie, the upload error key. Its own screenshots caught most layout faults. I caught what needed someone looking at the running app or the design: the empty columns, the nine requests, the spacing, and the status endpoint that could bypass the workflows. Out-of-date documentation was caught by reviews, first the AI's own, then an independent one against the rubric.
+
+**What I would do differently.** I would keep the rules the AI wrote down after its mistakes: check which process owns a port before reusing it, and never trust a claim about a library without a test run. I would not commit anything that has not been built, as I did with `12e47c2`. I would commit in small steps as the work lands, not in one batch at the end. And I would fit the scope to the time limit: the commits span about a day against a 5 hour cap, and authentication, repairer communication and markets are still not built.
+
+The Collaboration Summary and this reflection were drafted with AI assistance from this log and the git history, then reviewed and edited by me.
+
+---
+
+## Appendix A: Detailed Interaction Log
+
+Every task, oldest first, as recorded at the time (in the third person). Each starts with a one-line summary. Outcomes were updated afterwards with the commit that holds the work.
 
 ### 2026-12-12 — Solution and project setup
+
+*In one line: The AI created the four .NET 8 projects and their references; I accepted it.*
 
 **Prompt (summary):** Create four projects (API, Application, Core, Infrastructure) in the existing `ProtectYou` solution with specified responsibilities, references, folders and packages (Dapper, Microsoft.Data.SqlClient, Swashbuckle). Keep the existing target framework, preserve existing files, and add no sample code or extra frameworks. Restore and build.
 
@@ -82,6 +203,8 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 
 ### 2026-12-12 — Solution cleanup
 
+*In one line: I chose to drop the template project from the solution but keep its files, and to move the solution to the root.*
+
 **Prompt (summary):** The AI recommended removing the original template project from the solution and moving the solution file to the root. The user chose to remove the template project from the solution while keeping its files on disk, and to move `ProtectYou.sln` to the repository root.
 
 **What the AI did:** removed `ProtectYou.csproj` from the solution, moved `ProtectYou.sln` to the root, rewrote the project paths inside it, and rebuilt.
@@ -90,13 +213,17 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 
 ### 2026-12-12 — Documentation setup
 
+*In one line: The AI wrote the first README and this journal.*
+
 **Prompt (summary):** Create an initial `README.md` and this journal, then commit both.
 
 **What the AI did:** rewrote the existing README to reflect the actual solution (Dapper, real project names, current layout) while keeping the earlier planning content (Angular, LocalDB, multi-market model, API contract, assumptions). Every unimplemented feature is marked as planned. Created this journal and initialized the git repository to commit the documentation.
 
-**Outcome:** pending review.
+**Outcome:** Accepted; committed in `eddb68c`.
 
 ### 2026-12-12 — Engineering standards adopted
+
+*In one line: I gave the AI my engineering standards; it saved them as a Cursor skill plus an always-applied rule.*
 
 **Prompt (summary):** The user provided a full engineering standards document (architecture, C#/API, SQL Server/Dapper, claim business rules, Angular 19, security, testing, AI assistant instructions, scope, definition of done). The user asked for it to be saved as a skill and followed for every change.
 
@@ -110,6 +237,8 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 **Outcome:** accepted.
 
 ### 2026-12-12 — README aligned with the standards; review workflow agreed
+
+*In one line: I set my two standing instructions: keep the docs updated with every change, and no commit before my review.*
 
 **Context:** After adopting the standards, the AI pointed out where the README conflicted with them. The user asked for the README to be updated, and set two standing instructions:
 
@@ -134,6 +263,8 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 **Outcome:** accepted. The user reviewed and committed the changes (`34474e4`).
 
 ### 2026-12-12 — SQL Server, Dapper, Repository and Unit of Work setup
+
+*In one line: Data-access foundation; I declined the AI's throwaway test database and chose not to touch any database.*
 
 **Prompt (summary):** Configure SQL Server connectivity with Dapper. Store `Server=localhost;Database=ProtectYou;Trusted_Connection=True;TrustServerCertificate=True;` in `appsettings.json` and support environment-specific overrides. Add `IDbConnectionFactory`, repository interfaces and implementations, and `IUnitOfWork`/`UnitOfWork` with async begin, commit and rollback that share one connection and transaction. Register everything via `AddInfrastructure(configuration)`, add a `SELECT 1;` connectivity endpoint, and demonstrate a claim update plus history insert in one transaction. Do not implement full CRUD.
 
@@ -172,9 +303,11 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 
 **Assumptions made (minor, documented in the README):** `int` claim IDs; status stored as its text name; provisional table and column names (`dbo.Claims.ClaimId`, `dbo.Claims.Status`, `dbo.ClaimHistory.*`); UTC timestamps.
 
-**Outcome:** pending user review (uncommitted). Refactored by the next entry before review.
+**Outcome:** Accepted after changes. Before I reviewed it, the next entry refactored it and the one after removed its repositories ([Repositories and models removed](#2026-12-12--repositories-and-models-removed)). The result was committed in `5c905db`.
 
 ### 2026-12-12 — Refactor into a DbContext-style `ProtectYouDbContext`
+
+*In one line: I asked for one scoped context owning the connection and transaction; the AI explained its plan first.*
 
 **Prompt (summary):** Replace the connection and transaction handling with a lightweight `ProtectYouDbContext` in `Infrastructure/Data/`. It should own one lazily opened connection per scope and the transaction lifecycle, implement `IDisposable` and `IAsyncDisposable`, prevent use after disposal, and handle connection states safely. Refactor `UnitOfWork` to use it without duplicating logic, keep the connection factory, and register both as scoped. **Do not create or expand repositories**; only make compatibility changes. Explain the plan before editing.
 
@@ -207,6 +340,8 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 
 ### 2026-12-12 — Repositories and models removed
 
+*In one line: I asked for the early repositories to be removed; the AI noted this lost the proof that commands use the transaction.*
+
 **Prompt:** "remove the repositories and other added models, interfaces".
 
 **Interpretation:** remove the repositories, their interfaces, and the Core models that existed only for them. Keep `IUnitOfWork` and the infrastructure that earlier tasks explicitly required (`ProtectYouDbContext`, the connection factory and the health check).
@@ -231,6 +366,8 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 **Outcome:** accepted. The user reviewed and asked for a commit: `5c905db` "Add Dapper data access foundation with DbContext and Unit of Work".
 
 ### 2026-12-12 — Database tables, entities and Dapper repositories
+
+*In one line: The six tables, entities and repositories, with the first SQL Server integration tests on a throwaway database.*
 
 **Prompt (summary):** a detailed task to implement exactly six tables (`User`, `Policy`, `Claim`, `ClaimHistory`, `ClaimPayment`, `Document`), with the column list, types and amount constraints given per table, plus Core entities and enums, repository interfaces in `Application/Interfaces/Repositories`, Dapper implementations, Unit of Work integration, DI, and validation against the `ProtectYou` database. No controllers, services, ClaimCommunication or extra tables.
 
@@ -270,14 +407,18 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 - **No custom date handler:** no Dapper type handler was added for `DateOnly`. The integration tests showed Dapper 2.1.100 with SqlClient 7.1.2 maps `DATE` to `DateOnly` natively.
 - **No exception middleware:** centralized exception middleware was not added, because the task excluded API work. Outside Development, unhandled exceptions return a bare 500 without SQL details. This is recorded as a known limitation.
 
+**Review:** I accepted these when I committed `9d01077`, including `Claim.AdjusterId` as `NOT NULL`. One changed later: centralized exception handling was added on 2026-12-13 ([Centralized error handling](#2026-12-13--centralized-error-handling)).
+
 **Problems found and fixed during validation:**
 
 - **Flaky ordering:** a claim-list test failed in one run. Two claims inserted back to back can share a `CreatedOn` value, so `ORDER BY CreatedOn DESC` was not deterministic. `ClaimNumber` was added as a tie-breaker, and the test no longer assumes insertion order.
 - **Test data types:** xUnit does not convert integer `[InlineData]` values to `double?`, so those values were written as `double` literals.
 
-**Outcome:** pending user review (uncommitted). Refined by the next entry before review.
+**Outcome:** Accepted; committed in `9d01077`. The SQL then moved into query classes ([SQL moved into query classes; repeated connection handling removed](#2026-12-12--sql-moved-into-query-classes-repeated-connection-handling-removed)).
 
 ### 2026-12-12 — SQL moved into query classes; repeated connection handling removed
+
+*In one line: I asked for SQL in constant query classes and less repeated connection code.*
 
 **Prompt:** "make the sql queries into new files (consts), create file like ClaimQueries, and place all the queries as strings there as static. use them in the repo. also is there any way to eliminate the repeated getting connection??"
 
@@ -295,9 +436,11 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 
 **Alternative considered:** a `RepositoryBase` class holding the same helpers. Rejected, because the context already owns the connection and transaction, and a base class would add inheritance for no extra benefit.
 
-**Outcome:** pending user review (uncommitted). Refined by the next entry before review.
+**Outcome:** Accepted; committed in `12e47c2` together with the next entry.
 
 ### 2026-12-12 — Database models and AutoMapper
+
+*In one line: Db models with AutoMapper; delivered without a build, which broke the tests (see section 5).*
 
 **Prompt (summary):** introduce internal `Db`-prefixed models for the six tables, map them to Core entities with AutoMapper, and make the Dapper repositories use the models. Repository interfaces stay on Core entities. No schema, controller, or service changes.
 
@@ -320,6 +463,8 @@ Tool: AI coding agent in Grok Build, working directly in the repository.
 **Outcome:** committed by the user as `12e47c2` without the build and tests having been run. The next task found that the test project did not compile and that the `IMapper` lifetime stated above was wrong (see "Mistakes made by the AI" and the next entry).
 
 ### 2026-12-12 — Milestone 1: Claims Listing API (`GET /api/v1/claims`)
+
+*In one line: The AI planned the list endpoint; I approved it with required changes.*
 
 **Prompt (summary):** the AI first inspected the repository and proposed a plan for a claims listing endpoint with filtering, server-side pagination and sorting. The user approved it with mandatory adjustments:
 
@@ -369,9 +514,13 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - Query binding accepts both status names and numbers. Unparseable values are rejected by model binding with the same `ValidationProblemDetails` shape.
 - The claim-number match follows the database collation. Under the default collation it is case-insensitive.
 
+**Review:** I accepted these when I committed `05c282e`. `ServiceResult<T>` later gained not-found and conflict outcomes ([Milestone 2](#2026-12-13--milestone-2-claim-details-and-status-transitions)).
+
 **Outcome:** accepted. The user reviewed and committed it (`05c282e`).
 
 ### 2026-12-13 — Repository review against the assessment brief
+
+*In one line: The AI reviewed the repo against the brief and rated the database setup about 6.5/10.*
 
 **Prompt (summary):** the user pasted the assessment brief and asked for a review of the whole repository, then for a rating of the database setup against the brief.
 
@@ -380,6 +529,8 @@ The required order was Application, then Infrastructure, then API and DI, then t
 **Outcome:** used as input. The user chose to build claim details and status transitions next. The data-model gaps (market, claim type, repairer communication) remain open.
 
 ### 2026-12-13 — Milestone 2: Claim details and status transitions
+
+*In one line: Details and status endpoints; the AI found no identity stub existed and asked me how to handle it.*
 
 **Prompt (summary):** implement `GET /api/v1/claims/{claimId}` (claim, claimant, adjuster, policy, payment summary with settled and remaining amounts, documents, history newest first; `200`/`400`/`404`; no N+1; missing related records must not fail the response) and `POST /api/v1/claims/{claimId}/status` (`newStatus`, `reason`, `rowVersion`; the transition matrix enforced in the Application layer; terminal states; acting adjuster validated "using the existing development identity stub"; history and update in one transaction; ROWVERSION conflict returns `409`). Write tests for 12 listed scenarios and update the README and journal. Inspect the repository rather than trusting the README. No financial assessment, payments, documents or repairer communication. Do not commit.
 
@@ -424,11 +575,15 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - **History values.** Status history stores enum names; the reason is optional and trimmed, with blank stored as null.
 - **Zero approval.** An approved amount of zero does not satisfy Approved or PartiallyApproved.
 
-**Outcome:** pending user review (uncommitted). The identity and test parts were revised by the next entry.
+**Review:** I accepted these when the batch was committed. Two changed later: the details read now runs in one SNAPSHOT transaction ([Error-handling review and consistent claim details](#2026-12-13--error-handling-review-and-consistent-claim-details)), and the status endpoint no longer reads the payment total, because it can no longer set financial statuses ([Status endpoint restricted to manual workflow transitions](#2026-12-13--status-endpoint-restricted-to-manual-workflow-transitions)).
+
+**Outcome:** Accepted; committed in the batch of 27 commits made at 11:54–11:55 on 2026-12-13 (for example `1822017` script 007, `c03e181` rules, `b4e9dd7` details service, `9bb366d` status service). Before that commit, the next entry replaced the identity stub and the in-memory test fakes ([Current user as IUserContext; test fakes removed](#2026-12-13--current-user-as-iusercontext-test-fakes-removed)).
 
 ---
 
 ### 2026-12-13 — Current user as `IUserContext`; test fakes removed
+
+*In one line: I asked about a static "AppContext"; the AI argued for a scoped `IUserContext`, and I cut the in-memory test fakes.*
 
 **Prompt (summary):** the user asked what `InMemoryUnitOfWork`, `FixedCurrentUser` and `HeaderCurrentUser` were for, and whether the current logged-in user could live in something like an `AppContext` that is static for now. Then: "can we not make these many changes for testing purpose, i can connect with localdb while testing the APIs".
 
@@ -447,9 +602,11 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - The `ClaimWorkflowIntegrationTests` use a small private `TestUserContext` instead of the deleted `FixedCurrentUser`.
 - README, `.http` file and this journal updated.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `81f977d` (development user) and `9783556` (API tests on a throwaway LocalDB database).
 
 ### 2026-12-13 — One-file database setup with demo data
+
+*In one line: I asked for one setup script with demo data so others can create the database.*
 
 **Prompt (summary):** "Give me a single file script, so that i can run it and create all the mentioned tables and also give me some dummy data into those tables as well. We can place this file, so that the other persons can also arrange the data."
 
@@ -460,9 +617,13 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - **Data shaped for the brief and the API rules.** Six markets via policy currency (GBP, EUR, USD, SGD, AUD, INR), motor and property claims, all eight statuses, history consistent with each claim's path (status names, reasons, `UpdatedOn` equal to the last history entry), Pending and Failed payments alongside Completed ones, and document metadata (no files). Several claims are prepared to demonstrate a specific `200` or `409` transition.
 - **`DevelopmentUser:UserId` in `appsettings.Development.json` now defaults to the first demo adjuster**, and the `.http` file's sample IDs point at demo data, so the endpoints work immediately after running the script. Not asked for explicitly; it removes the manual step the previous change introduced.
 
-**Outcome:** pending user review (uncommitted). The script was not run against the user's `ProtectYou` database.
+**Review:** I accepted these when I committed `75c0bbb`.
+
+**Outcome:** Accepted; committed in `75c0bbb`. The AI did not run the script against my `ProtectYou` database.
 
 ### 2026-12-13 — Development connection string moved to `localhost`
+
+*In one line: My API could not open the database; I chose `localhost` over the AI's LocalDB recommendation.*
 
 **Problem reported by the user:** the API failed with `Cannot open database "ProtectYou" requested by the login. The login failed.` after the user created the database in SSMS.
 
@@ -474,9 +635,11 @@ The required order was Application, then Infrastructure, then API and DI, then t
 
 **Validation:** not re-run by the AI; the API restart against `localhost` is for the user to confirm.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `81f977d`.
 
 ### 2026-12-13 — Milestone 3: Financial assessment, approval, payments and history
+
+*In one line: Assessment, approval and payments; I required locking because "RowVersion alone is not sufficient".*
 
 **Prompt (summary):** implement `PUT /api/v1/claims/{claimId}/financial-assessment`, `POST …/approval`, `POST …/payments`, `GET …/payments` and `GET …/history`, following the existing patterns without duplicating logic. Explicit requirements: approval derives Approved/PartiallyApproved from the amount; only completed payments count; cumulative payments never exceed the approved amount; a SQL Server locking strategy so two simultaneous payments cannot both pass the limit check ("RowVersion alone is not sufficient"); every write atomic with its history; isolated test databases only; no commit.
 
@@ -492,15 +655,19 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - **Not done, recorded as limitations:** payment-reference uniqueness (the schema does not support it, so the requested duplicate-reference test was not applicable), completing a pending payment, history for payments that do not change the status, removing the manual approval and settlement transitions from `POST …/status` (kept for backward compatibility).
 - **Backward-compatible additions only:** `ClaimPaymentItem.CreatedOn` (also appears in claim details), a new `IClaimRepository` method, new controller constructor dependencies.
 
+**Review:** I accepted these when the batch was committed. Later entries changed four of them: the status endpoint lost its approval and settlement transitions ([Status endpoint restricted to manual workflow transitions](#2026-12-13--status-endpoint-restricted-to-manual-workflow-transitions)); duplicate payments are handled with an idempotency key, not a unique reference ([Payment idempotency](#2026-12-13--payment-idempotency)); pending payments can now be completed or failed ([Payment status lifecycle](#2026-12-13--payment-status-lifecycle)); and pending and failed payments are now limited to the approved amount ([Approved-amount limit enforced by the API for every payment](#2026-12-13--approved-amount-limit-enforced-by-the-api-for-every-payment)).
+
 **Tests (following the user's earlier preference for no in-memory fakes):** pure unit tests for the validators and rules; 45 new SQL Server integration tests (`ClaimFinancialIntegrationTests`). They include a lock test: another connection holds the claim's update lock, the payment request is shown to be still blocked after 1 s, the holder commits a payment, and the waiting request then fails the limit against the new total. There is also a 5-way concurrent payment test. 6 new API tests run on LocalDB. The test-only doubles from `ClaimWorkflowIntegrationTests` (`TestUserContext`, `ForeignKeyViolatingHistoryRepository`, the unit-of-work builder) were moved unchanged into `IntegrationTestDoubles.cs` so both test classes share them. `ClaimsApiFactory` gained an optional current-user parameter.
 
 **Also updated:** README (endpoints, examples, check order, error codes, transaction and locking strategy, rule status, limitations, assumptions) and the `ProtectYou.API.http` examples on demo claim `CLM-2026-0005`.
 
-**Outcome:** pending user review (uncommitted). Not exercised manually against the `ProtectYou` database.
+**Outcome:** Accepted; committed in `4e6aef2` (assessment and approval), `98e3dc7` (payments) and `9e060bd` (claim row locking), part of the 11:54–11:55 batch. Not exercised manually against the `ProtectYou` database.
 
 ---
 
 ### 2026-12-13 — Status endpoint restricted to manual workflow transitions
+
+*In one line: I spotted that the status endpoint could bypass the approval and payment workflows, and had it restricted.*
 
 **Prompt (summary):** `POST …/status` could set Approved, PartiallyApproved, PartiallySettled and Settled when the stored amounts supported them, bypassing the approval and payment workflows. Restrict it to Submitted → UnderReview, UnderReview → PendingInformation or Rejected, PendingInformation → UnderReview; approval statuses only via `POST …/approval`, settlement statuses only via payments; keep the financial and status invariants; add tests proving direct attempts are rejected; do not change the identity implementation; no commit.
 
@@ -514,13 +681,17 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - **Demo data unchanged;** the setup script's comments and the README demo table now point at the approval and payment endpoints.
 - `IUserContext` and `DevelopmentUserContext` untouched.
 
+**Review:** I accepted these when I committed `9bb366d`, including the breaking change.
+
 **Tests:** validator unit tests (manual statuses accepted, each financial status rejected with its route, Submitted rejected); transition tests pinning the settable statuses and the exact four manual moves. `ClaimWorkflowIntegrationTests.StatusChange_ToSettled_UsesCompletedPaymentsFromSqlServer` was replaced by SQL Server tests: each financial status rejected even when the amounts would support it (status, row version, `UpdatedOn` and history unchanged), the three manual transitions persisted with history, and six manual statuses outside the lifecycle rejected with `409`. Two API tests: `400` for each financial status with the route in `errors.NewStatus`, and `200` for UnderReview → PendingInformation.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `9bb366d`.
 
 ---
 
 ### 2026-12-13 — Payment idempotency
+
+*In one line: I asked for protection against duplicate payments on retry; the AI chose an idempotency key.*
 
 **Prompt (summary):** retrying `POST …/payments` can create duplicates because payment references are not unique. Evaluate an idempotency key against a unique payment reference, recommend the smallest reliable solution, replay the original result for the same key and payload, reject a reused key with a different payload, make concurrent same-key requests safe, add database-level protection and tests. Payment references must not be assumed globally unique. Explain schema changes before implementing; no commit.
 
@@ -535,11 +706,17 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - **Replay** returns the original `201` body with `replayed: true` and header `Idempotent-Replayed: true`. Only successful requests are stored. Reuse with a different payload is `409 IdempotencyKeyReused`.
 - Keys are scoped to a claim. Stored keys are not purged (recorded as a limitation).
 
+**Review:** I accepted these when I committed `b9f8eaa` and `98e3dc7`.
+
 **Tests:** validator unit tests for the key format; SQL Server integration tests for retry (same payment ID and response, one payment, one key row), replay after later payments (original snapshot, not the current state), four reused-key payloads (`409`, nothing written), a failed request not storing its key, a 5-way same-key race (one payment, four replays), a lock test (a same-key request waits on the claim lock while another transaction records the key, then replays it), claim scoping and case sensitivity, and the primary key rejecting a duplicate inserted through the repository (SQL error 2627). API tests: replay with header and identical payment ID and row version; reused key `409`; invalid key `400`. Schema tests updated for the seventh table.
+
+**Outcome:** Accepted; committed in `b9f8eaa` (script 008) and `98e3dc7`.
 
 ---
 
 ### 2026-12-13 — Centralized error handling
+
+*In one line: I asked how errors would be handled; the AI added a global ProblemDetails handler.*
 
 **Prompt (summary):** sent by the user while the idempotency work was in progress: "implement error handling in this. how u gonna handle errors."
 
@@ -550,11 +727,17 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - **Classification in Infrastructure** (`DatabaseError.Classify`, searches inner exceptions) so the API does not depend on SQL Server error numbers: transient (1205, 1222, -2) → `503 TransientDatabaseError` with `Retry-After: 1`; unavailable (4060, 18456, network errors) → `503 DatabaseUnavailable` with `Retry-After: 30`; unique violations (2627, 2601) → `409 DuplicateRecord`; anything else → `500 UnexpectedError`. A client-aborted request → `499`, logged at Information.
 - **No automatic server-side retry** of transient errors: a retry would re-run business checks the client has not seen; clients retry (payments safely, with the idempotency key).
 
+**Review:** I accepted these when I committed `bdf6dc6`. The next review kept them ([Error-handling review and consistent claim details](#2026-12-13--error-handling-review-and-consistent-claim-details)).
+
 **Tests:** `DatabaseErrorTests` provokes real SQL Server errors on the test database (duplicate key 2627, command timeout -2, missing database 4060, divide by zero 8134 → not classified, wrapped exception, non-SQL exception). `ErrorHandlingTests` hosts the real API: a database that cannot be opened → `503` with `Retry-After`, `code`, `traceId`, and no SQL message or database name in the body; a throwing service (test double registered with `ConfigureTestServices`) → `500 UnexpectedError` without the exception message; unknown route → `404` problem details. Deadlock (1205) was not provoked in a test.
+
+**Outcome:** Accepted; committed in `bdf6dc6`.
 
 ---
 
 ### 2026-12-13 — Payment status lifecycle
+
+*In one line: Pending payments can now be completed or failed; I stopped the AI's repeated test runs.*
 
 **Prompt (summary):** a pending payment cannot later be completed or failed. Add the smallest appropriate solution: an endpoint to update a payment's status, Pending → Completed or Failed only, terminal statuses final, recalculate settlement and the claim status on completion, payment, claim and history in one transaction, row-version protection, tests for valid and invalid transitions, stale row versions, rollback and concurrent updates. Explain the endpoint and DTOs before implementing; no commit. (The user also stopped the AI's repeated test runs investigating an intermittent test failure; see below.)
 
@@ -566,17 +749,21 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - **Rules:** Pending is never a target (`400`); a final payment is `409 InvalidPaymentStatusTransition`; a payment of another claim is `404 PaymentNotFound`; completing needs a payable claim (`409 PaymentNotAllowed`) and is checked against the approved amount at completion (`409 PaymentLimitExceeded`), because pending amounts were never limited; failing is allowed in any claim status and changes no amounts. The claim row is updated on every change so its row version moves on.
 - **Audit (schema change, script 009):** `ClaimHistoryField.PaymentStatus = 7`, `CK_ClaimHistory_FieldName` widened to 1–7, so every payment status change is recorded even when the claim status does not change; the reason names the payment, amount and ID, then the client's reason (hence the 300-character limit inside the 500-character column).
 
+**Review:** I accepted these when I committed `46ed8ea` and `98e3dc7`. The history tie-break column it proposed has not been built; no decision is recorded.
+
 **Intermittent test failure (found, not fixed):** during the idempotency work, `ClaimWorkflowIntegrationTests.Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim` failed once in three integration runs. Cause found by reading the code: history is ordered by `ActionTakenOn, ClaimHistoryId`, two entries written back to back can share an `ActionTakenOn`, and the tie-breaker is a random GUID. This is the existing known limitation; it also affects the new PaymentStatus + Status entries. Proposed fix (needs a schema change, not made without the user's decision): an increasing `BIGINT IDENTITY` column on `ClaimHistory` as the tie-breaker.
 
 **Tests:** unit tests for every payment-status pair, terminal statuses and the validator; SQL Server integration tests for completion (partial and full settlement, both history entries, reference replaced or kept), failure (no settlement, one history entry), the four terminal transitions (`409`, nothing written), Pending as a target (`400`), completion above what remains (`409`, payment stays Pending), payment of another claim and missing claim (`404`), stale row version (`409`), rollback when the history insert fails (payment, claim and totals unchanged), concurrent completions of two pending payments that together exceed the approved amount (one succeeds), and three concurrent changes of the same payment (applied exactly once). One API test covering `400`, `404`, `200` shape and `409` for a second change. Repository test updated for the compare-and-set.
 
 **Also updated:** README (endpoints, payment lifecycle, idempotency, error handling, error codes, schema, upgrade note for 008 and 009, limitations), the setup script (008, 009 and the widened CHECK), the `.http` examples.
 
-**Outcome:** pending user review (uncommitted). Not exercised manually against the `ProtectYou` database; scripts 008 and 009 not applied there by the AI.
+**Outcome:** Accepted; committed in `46ed8ea` (script 009) and `98e3dc7`. Not exercised manually against the `ProtectYou` database; scripts 008 and 009 not applied there by the AI.
 
 ---
 
 ### 2026-12-13 — Error-handling review and consistent claim details
+
+*In one line: I asked for consistent claim details; the AI explained the trade-offs and chose a SNAPSHOT read.*
 
 **Prompt (summary):** implement centralized ProblemDetails exception handling; never expose SQL, connection strings, stack traces or exception details in production; keep the 400/404/409 contracts; log unexpected exceptions; review whether claim details can be read consistently with a suitable transaction or isolation strategy, without unnecessary abstractions or excessive locking; add tests; explain the consistency trade-offs before implementing; no commit.
 
@@ -590,13 +777,17 @@ The required order was Application, then Infrastructure, then API and DI, then t
 - `GET …/payments` and `GET …/history` left unchanged (reasons in the README).
 - The existing `ConcurrentEditClaimRepository` test double now takes the concurrent write as a parameter, instead of adding a second double.
 
+**Review:** I accepted these when the batch was committed.
+
 **Tests:** a SQL Server test commits a payment, claim status change and history entry on another connection right after the details read has read the claim (5-second timeout, so a lock held by the reader would fail the test): the response contains none of it, the writer was not blocked, and the next read contains all of it. **Checked to detect the problem:** with the read temporarily switched back to READ COMMITTED, the test failed (`Assert.Empty() Failure`, the concurrent payment was included); restored, it passed. A schema test checks the snapshot option. API tests: the `500` body in **Production and Development** has exactly `type`, `title`, `status`, `detail`, `traceId`, `code` and no exception message, type or class name; the handler logs it once at Error with the exception; an unavailable database is logged at Warning with the `SqlException`; `400` (model binding) and `404` (`ClaimNotFound`) keep their shapes and `traceId`.
 
-**Outcome:** pending user review (uncommitted). Script 010 not applied to the `ProtectYou` database by the AI.
+**Outcome:** Accepted; committed in `4e85ff7` (script 010), `b4e9dd7` and `bdf6dc6`. Script 010 not applied to the `ProtectYou` database by the AI.
 
 ---
 
 ### 2026-12-13 — Angular frontend engineering standards (documentation only)
+
+*In one line: I wrote the frontend standards; the AI proposed and applied the conflicts it found.*
 
 **Prompt (summary):** before implementing the Angular frontend, define explicit frontend standards: Angular 19, strict TypeScript, standalone components, Reactive Forms, RxJS, SCSS; a type-first folder structure (`components/`, `models/`, `services/`, `pipes/`, `interceptors/`, `guards/`, `layouts/`) grouped by entity inside; an abstract `ApiService` using `inject(HttpClient)` and an environment base URL, extended by `ClaimService`, `PaymentService`, `DocumentService` and `UserService`; explicit `Observable<T>` return types; OnPush components, signals, `takeUntilDestroyed`, `@if`/`@for`/`@switch` with `track`; a functional error interceptor that interprets ProblemDetails without automatic toasts and no auth interceptor; naming conventions; testing standards. Update the skill, the Cursor rule and the README; inspect first and propose conflicts; documentation only, no Angular code, no backend changes, no packages, no commit.
 
@@ -621,6 +812,8 @@ The required order was Application, then Infrastructure, then API and DI, then t
 ---
 
 ### 2026-12-13 — Angular 19 frontend scaffold
+
+*In one line: The AI scaffolded the Angular 19 app on the real backend contract.*
 
 **Prompt (summary):** scaffold the Angular 19 frontend following the new standards: strict TypeScript, standalone components, SCSS, `components/`, `models/`, `services/`, `pipes/`, `interceptors/`; an abstract `ApiService`; entity services only where backend functionality exists; environment-based API URL; a functional error interceptor that preserves ProblemDetails and codes without automatic toasts; routing and an application shell. Inspect the real backend contracts first; no claim features, no backend changes, no unnecessary libraries, no NgRx, no fake API responses, no commit. Run the build and stop for review.
 
@@ -655,11 +848,13 @@ The required order was Application, then Infrastructure, then API and DI, then t
 
 No backend code changed. No write calls were made to the API.
 
-**Outcome:** pending user review (uncommitted). Features are not started, as instructed.
+**Outcome:** Accepted; committed in `c9b876f`.
 
 ---
 
 ### 2026-12-13 — Claims caseload (first frontend feature)
+
+*In one line: Caseload screen; I approved extending the list API and rejected a new adjusters endpoint.*
 
 **Prompt (summary):** build the Claims Caseload screen on the actual `GET /api/v1/claims` contract: title and description, summary cards from real data where supported, claim-number search, status, adjuster and incident-date filters, a claims table, server-side pagination, status badges and a View details action; loading, empty and error-with-retry states, clear filters, responsive and accessible. No invented fields or fabricated metrics, no mock data in the app, no claim details or other workflows, no backend change unless a genuine blocker is reported first, no commit.
 
@@ -680,6 +875,8 @@ No backend code changed. No write calls were made to the API.
 
 **AI decisions (not specified by the user):** default page size 25 with 10/25/50 options; the six overview cards and their grouping (only single-status cards filter, since the API takes one status); counts ignore the status filter; the URL as the single source of the query; a separate "page past the end" state; the View link points to `/claims/{claimId}` although that route does not exist yet (it shows "Page not found" until claim details is built).
 
+**Review:** I accepted these when I committed `1c6d823`. The View link's missing route was built next ([Claim details page (second frontend feature)](#2026-12-13--claim-details-page-second-frontend-feature)).
+
 **Defect found during verification and fixed:** the first screenshots showed the table wider than its panel at 1440 px (View buttons cut off) and the whole page wider than a narrow viewport, because the shell's `<main>` (a flex item) grew to the table's minimum width. Fixed with `min-width: 0` on `<main>` and the panel, a wider `max-width`, tighter cell padding and narrower summary cards; re-checked with new screenshots.
 
 **Validation (executed):**
@@ -695,11 +892,13 @@ No backend code changed. No write calls were made to the API.
 
 Frontend tests added: `ClaimService.getStatusCounts` (eight requests, filters kept, failure); page workflow tests with `HttpTestingController` and the real router (loading skeleton then rows with names, badge, currency and link; counts requests; empty and filtered-empty states; API error with `traceId` and retry; debounced claim-number search resetting to page 1 and writing the URL; status filter from a card and Clear filters; Next page and page size without reloading counts; malformed URL values); filters (labels, debounce and trimming, invalid date range, Clear filters, no echo when updated from input); pagination; summary; status badge; updated route and not-found tests.
 
-**Outcome:** pending user review (uncommitted). Claim details and the workflow screens are not started, as instructed.
+**Outcome:** Accepted; committed in `1c6d823`. The eight count requests were replaced before that commit ([One status-counts request instead of eight](#2026-12-13--one-status-counts-request-instead-of-eight)).
 
 ---
 
 ### 2026-12-13 — Caseload review fixes and refinements
+
+*In one line: I reported empty name columns and wrong currency; the cause was a stale API build.*
 
 **Prompt (summary):** fix empty Claimant, Policy and Adjuster columns and wrong currency formatting (use the backend `currencyCode` with `Intl.NumberFormat`, never hardcode or infer, report unreliable data); remove "across all markets"; compact summary cards; stage cards filter, show a selected state and clear on second click, with counts consistent with search and date filters; verify pagination; right-align money and improve alignment; verify the stage-to-status mapping and that counts cover the whole filtered dataset. No market functionality, no new dependencies, no unrelated backend changes, no commit.
 
@@ -727,11 +926,13 @@ Frontend tests added: `ClaimService.getStatusCounts` (eight requests, filters ke
 
 The first screenshot after the change showed the View column clipped at 1440 px (fixed column widths summed to more than the panel); fixed by letting the claimant and adjuster columns take the remaining width and re-checked. The AI's dev servers (4300, 4301) and API (7197) were stopped; the user's API on 7097 was left running. No backend files changed in this step, so the backend suite was not re-run (last result: 480 passed).
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `1c6d823`.
 
 ---
 
 ### 2026-12-13 — Investigation: names and currency still missing in the caseload
+
+*In one line: I asked for the live response to be checked first; the AI's earlier "restart the API" advice had left out the rebuild.*
 
 **Prompt (summary):** all claimant names, adjuster names, policy numbers and currency codes are still missing. Inspect the actual `GET /api/v1/claims` response first; if the fields are missing, trace through the response DTO, mapping, SQL joins, Dapper mapping and data; if present, fix the Angular bindings. Identify the authoritative currency source; report any needed schema change before making it. Make the warning neutral (no assumption that the API is outdated), use a dash instead of repeated "Not available", keep the layout.
 
@@ -753,11 +954,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 **Validation (executed):** `npx ng test --watch=false --browsers=ChromeHeadless`: 57 of 57 passed. `npx tsc --noEmit -p tsconfig.spec.json`: no errors. `npx ng build`: succeeded, no warnings. `dotnet build` of the API to the artifacts folder: 0 errors. Headless Chrome at 1440 px: against 7197 (current source) names, policy numbers and GBP/AUD amounts render; against the user's 7097 the dashes and neutral notice render. The AI's processes on 4300, 4301 and 7197 were stopped; the user's 7097 process was not touched.
 
-**Outcome:** pending user review (uncommitted). The user needs to rebuild and restart the API.
+**Outcome:** Accepted; committed in `1c6d823`. The fix on my side was to rebuild and restart the API.
 
 ---
 
 ### 2026-12-13 — Caseload table focused on identification and prioritisation
+
+*In one line: I removed the Approved column from the caseload.*
 
 **Prompt (summary):** keep claim number, claimant, policy, incident date, adjuster, status and claimed amount; keep estimated liability if the currency is reliable; remove the Approved column; detailed financials (estimated liability, repairer estimate, approved amount, total paid, remaining balance) belong on Claim Details; do not remove fields the details page needs; keep currency formatting; no redesign, no commit.
 
@@ -767,11 +970,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 **Validation (executed):** `npx ng test --watch=false --browsers=ChromeHeadless` 57 of 57 passed (the success test now asserts the exact column headers, that the estimated liability is shown in GBP and that the approved amount is not); `npx tsc --noEmit -p tsconfig.spec.json` no errors; `npx ng build` succeeded with no warnings. Headless Chrome at 1440 px against an AI-started API built from the current source (7197): nine columns, amounts in GBP/AUD/SGD/EUR/USD, View visible; the AI's processes were stopped afterwards.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `1c6d823`.
 
 ---
 
 ### 2026-12-13 — One status-counts request instead of eight
+
+*In one line: I noticed nine requests for one page load; one status-counts endpoint replaced eight of them.*
 
 **Prompt (summary):** the user saw nine `claims` requests in the browser's Network tab for one page load and asked why, and how to fix it.
 
@@ -788,11 +993,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - Frontend: `ng test` 58 of 58 passed; `tsc --noEmit` (app and spec) clean; `ng build` succeeded.
 - Against an AI-started API built from this code (7197) and the `localhost` demo data, read-only: `status-counts` returned 12 in total (2, 3, 1, 2, 1, 1, 1, 1), equal to the list's `totalCount`; `claimNumber=0001` returned 1; an inverted date range returned 400. Chrome's network log for one load of `/claims` showed exactly two API requests (the list and `status-counts`), and the screenshot showed the same counts on the cards. The AI's processes were stopped afterwards.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `1c6d823`.
 
 ---
 
 ### 2026-12-13 — Claim details page (second frontend feature)
+
+*In one line: Read-only claim details page.*
 
 **Prompt (summary):** build `/claims/:claimId` from `GET /api/v1/claims/{claimId}`: claim overview (number, status, claim type, incident date, description, date opened), people and policy (claimant, adjuster, policy, repairer if available), financial summary (claimed, estimated liability, repairer estimate, approved, total paid, remaining balance) in the correct currency, a chronological history timeline, read-only documents; loading, not-found and error-with-retry states; Back to Claims; no backend changes unless blocked; no mock data; no financial actions, uploads or repairer communication; do not redesign the caseload; no commit.
 
@@ -803,6 +1010,8 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - A missing claim returns `404` with `code: ClaimNotFound`; a malformed ID returns `400` (model binding).
 
 **Decisions (AI):** none of these is a blocker for a read-only page, so the backend was not changed. Claim type and repairer details are left out rather than inferred (for example from the policy name), and reported as data-model gaps. Offset-less timestamps are read as UTC by a new `apiTimestamp` pipe. Other users are shown as "Other user (ID prefix)". `400` and `404` both show "Claim not found". History is shown oldest first, as the prompt asked ("chronological"), while the API returns newest first.
+
+**Review:** I accepted these when I committed `4d77765`. Oldest-first history was changed to newest first later ([Claim details refinements](#2026-12-13--claim-details-refinements-alignment-payment-form-defaults-newest-first-history)).
 
 **Changes (AI):**
 - `components/claims/claim-details-page/` (page, template, styles, tests) and `components/claims/claim-history-timeline/` (timeline with a pure `buildClaimTimeline` function, tests).
@@ -818,11 +1027,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 **Not changed:** no backend code, no caseload layout.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `4d77765`.
 
 ---
 
 ### 2026-12-13 — Claim details workflow actions (status, assessment, approval)
+
+*In one line: Status, assessment and approval actions on claim details.*
 
 **Prompt (summary):** add workflow actions to claim details without a generic edit icon on every section: Update Status in the overview (existing status endpoint, backend transitions, no approval or settlement statuses); Edit Assessment with a pencil icon (modal or inline, liability and repairer estimate, validation, API errors); Approve / Partially Approve when eligible, with a confirmation before submitting; claimant, policy and history stay read-only; actions only when the state permits; backend validation is the source of truth; refresh after success; loading, success and error states; tests; README and journal; report missing backend functionality instead of inventing endpoints; no commit.
 
@@ -835,6 +1046,8 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - After a success, the claim is refreshed in place (the refresh skips the loading state) instead of re-rendering the skeleton.
 - A concurrency conflict offers "Reload claim" rather than retrying automatically.
 - Stylesheet budget: the page grew past the 4 kB component budget, so the success message became `app-page-notice` and the payments table became `app-claim-payments-table` (both shared or focused components) instead of raising the budget.
+
+**Review:** I accepted these when I committed `4d77765`.
 
 **Changes (AI):**
 - **New:**
@@ -855,11 +1068,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
   - CLM-2026-0006: a status change from another client made the page stale; submitting showed the API's conflict message, and "Reload claim" refreshed it with a warning.
   - The first two runs failed because of the AI's driver script, not the app: fixed waits on a cold API, then a search for "SGD 3,050.00" with a normal space where the formatter uses a non-breaking space. The screenshots also showed unstyled radio buttons and confirmation list; both were styled and re-checked.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `4d77765`.
 
 ---
 
 ### 2026-12-13 — Payments on claim details (record payment, payment status)
+
+*In one line: Recording payments and changing their status on claim details.*
 
 **Prompt (summary):** on claim details, show a payment summary (approved amount, total completed payments, remaining balance) and a payment history table (reference, amount, date, status) from the existing payment listing endpoint; add "Record payment" (amount, optional reference, Pending/Completed/Failed) with validation and confirmation; let Pending payments become Completed or Failed through the existing status endpoint, with terminal statuses fixed. No payments before approval, no completed total above the approved amount, pending and failed not counted, refresh after each success, and never work out the settlement status in the frontend. Add tests, update the README and journal, run the tests and build, do not commit. Change the backend only for a real blocker.
 
@@ -879,6 +1094,8 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - **The status-change dialog doubles as the confirmation** (the payment's details, its effect and an explicit "Mark completed" / "Mark failed"); recording a payment has a separate review step.
 - **Messages quote the API's resulting claim status**; no settlement status is calculated in the frontend.
 - **Shared dialog styles:** the radio-choice and confirmation-summary styles moved from the status and approval components into `styles.scss`, since three dialogs now use them; those two component stylesheets were deleted.
+
+**Review:** I accepted these when I committed `9e6083b`. The "no default payment status" decision was replaced by a Pending default ([Claim details refinements](#2026-12-13--claim-details-refinements-alignment-payment-form-defaults-newest-first-history)).
 
 **Changes (AI):**
 - **New:** `components/claims/claim-payments-panel`, `claim-record-payment-action`, `claim-payment-status-action`; `models/payment/payment-workflow.model.ts`.
@@ -915,11 +1132,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 **Not changed:** no backend code, no caseload, no seed data.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `9e6083b`.
 
 ---
 
 ### 2026-12-13 — Claim details refinements: alignment, payment form defaults, newest-first history
+
+*In one line: I sent screenshots of spacing problems and asked for form defaults and newest-first history.*
 
 **Prompt (summary):** fix the alignment, shown in two screenshots: "Approve in full" and "Partially approve" touching, and the Record payment hint running into the Amount label. Prefill the payment amount and set the payment status to Pending. Validate that the amount does not exceed the approved amount. Show the audit history newest first.
 
@@ -931,6 +1150,8 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - **Prefill:** the amount starts at the remaining approved balance (empty if nothing remains) and the status at Pending. This replaces the previous entry's decision to require an explicit status choice. Pending is the safe default: it counts towards nothing until it is marked completed.
 - **Approved-amount validation:** any payment, whatever its status, above the approved amount is stopped in the form ("The payment amount cannot exceed the approved amount of …"). The existing check that a Completed payment stays within the remaining balance is kept. The backend limits only the completed total, so for pending and failed payments this is a frontend-only rule; it was not added to the API (no backend change was asked for). Recorded in the README.
 - **History:** `buildClaimTimeline` now sorts newest first and keeps the API's order for equal timestamps; unreadable times still go last. The timeline note says "Newest first".
+
+**Review:** I accepted these when I committed `9e6083b`. The frontend-only approved-amount rule was then moved into the API as well ([Approved-amount limit enforced by the API for every payment](#2026-12-13--approved-amount-limit-enforced-by-the-api-for-every-payment)).
 
 **Validation (executed):**
 - `npx ng test --watch=false --browsers=ChromeHeadless`: 127 of 127 passed, three consecutive runs.
@@ -947,11 +1168,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
   - 5,400.01 showed the approved-amount error; 5,400 as Pending reached the confirmation.
   - CLM-2026-0010: the payment-status dialog's summary and fields were spaced.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `9e6083b`.
 
 ---
 
 ### 2026-12-13 — Approved-amount limit enforced by the API for every payment
+
+*In one line: I said yes to enforcing the approved-amount limit in the API, not only the form.*
 
 **Prompt (summary):** the user answered "yes" to the AI's question whether the backend should also enforce the new rule that no payment may exceed the approved amount, so that it no longer holds only in the workbench screen.
 
@@ -960,6 +1183,8 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - **Error:** the existing `409 PaymentLimitExceeded` code, with a new message, `ClaimErrors.PaymentAboveApprovedAmount`. No new code means no contract change for clients, and the frontend already handles this one.
 - **Scope:** it applies to every payment status. The completed-total check stays as it was. Completing a pending payment needed no change, because the completed-total check already covers it.
 - **No schema change.**
+
+**Review:** I accepted these when I committed `9e6083b`.
 
 **Changes (AI):**
 - `ClaimErrors.PaymentAboveApprovedAmount` and the check in `ClaimPaymentService`.
@@ -973,11 +1198,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - `dotnet test ProtectYou.sln`: Application 255, Infrastructure 206 (5 new), API 42 — 503 passed, 0 failed. Integration tests ran against throwaway LocalDB databases, and none were left behind.
 - Not run against the user's `ProtectYou` database.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `9e6083b`.
 
 ---
 
 ### 2026-12-13 — Settled badge in dark green
+
+*In one line: I asked for a dark green Settled badge.*
 
 **Prompt (summary):** make the Settled status badge green, dark green if possible.
 
@@ -985,11 +1212,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 
 **Validation (executed):** `npx ng test`: 128 of 128 passed (1 new, Settled → `settled` tone). `npx ng build`: no warnings. All seven tones were rendered side by side in headless Chrome and checked by eye.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `9e6083b`.
 
 ---
 
 ### 2026-12-13 — Document management (basic), end to end
+
+*In one line: Document upload, list and download, end to end.*
 
 **Prompt (summary):** implement upload, list and download of claim documents end to end: `POST`/`GET /api/v1/claims/{claimId}/documents` and `GET …/documents/{documentId}/download`; a storage abstraction in Application with a local-disk implementation in Infrastructure; files outside anything served, under a configurable directory, with GUID names, never overwritten, paths never exposed; 10 MB limit, PDF/JPG/JPEG/PNG only, signature checked as well as extension and MIME type; file cleaned up if the insert fails, no row if the write fails; downloads checked against both IDs; a Documents section on claim details; tests; README and journal. No delete or edit, no commit.
 
@@ -1005,6 +1234,8 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - **Request limits:** `[RequestSizeLimit]`/`[RequestFormLimits]` at 11 MB so a 10 MB file plus multipart framing reaches the service, which gives the precise `400`.
 - **Frontend:** a new `claim-documents-panel` replaces the read-only list. It loads its own list (`GET …/documents`) and reloads after an upload. Client checks (extension, 1 byte–10 MB) only give early feedback. Upload progress comes from `HttpClient` events via a new `ApiService.postWithProgress`; downloads use a new `ApiService.getBlob`. Because a failed `Blob` request carries its ProblemDetails as a `Blob`, the error interceptor now reads such bodies as JSON so `code` is preserved (otherwise `DocumentFileMissing` would be lost). `formatFileSize` and the content-type labels moved from the details page to `models/document/document-file.model.ts`.
 
+**Review:** I accepted these when I committed `19c9a27`.
+
 **Human decisions:** the scope and constraints in the prompt (no deletion or editing, configurable storage outside served folders, 10 MB, the four types, signature checks).
 
 **Validation (executed):**
@@ -1014,29 +1245,33 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - `npx ng test --watch=false --browsers=ChromeHeadless`: **148 of 148 passed** (20 new). `tsc --noEmit` (app and spec): clean. `npx ng build`: no warnings.
 - End to end in headless Chrome against the API (port 7197) on a throwaway LocalDB copy of the demo data (`ProtectYou_UiVerify`, dropped afterwards) and a scratch storage folder (deleted afterwards): the seed document's download showed the file-missing message; a `.png` containing GIF bytes passed the browser check and was refused by the API with the signature message; a real PDF uploaded, the list refreshed with it first, the stored file had a GUID name in the claim's folder; the download returned the same bytes with `attachment`, the original name and `nosniff`; the same document through another claim's URL returned `404 DocumentNotFound`; the Download button saved it under its original name. Checked by eye at 1280 px and about 480 px wide. The user's `ProtectYou` database and storage folder were not used.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `19c9a27`.
 
 ---
 
 ### 2026-12-13 — Rubric gap fixes, Phase 1: documentation accuracy
+
+*In one line: Stale documentation removed and a one-screen README summary added.*
 
 **Prompt (summary):** a review against the assessment rubric found stale and contradictory documentation. Phase 1 (no code changes): remove every out-of-date "Planned", "not built", "placeholder" and "no frontend" statement from the README and the journal's current position; add a one-screen summary at the top of the README (what it is, how to run locally, key design decisions linked to ADRs, known gaps ranked for an adjuster, ranked next steps); turn the Final Reflection into a draft with facts from the journal and `[YOUR JUDGEMENT: …]` placeholders, not written in the author's voice. Later phases: ADRs, an exposure summary, repo hygiene and Docker.
 
 **What the AI did:**
 - README: new Summary section at the top; the old status note removed (the summary replaces it). Technology tables, solution layout, frontend structure (now lists both pages, all components, `DocumentService` and every pipe), "Planned Functional Modules" replaced by a Functional Modules table with Built / Not built per module and the backend and frontend pieces, the multi-market design marked as not built, "Planned contract" renamed API conventions, the i18n note corrected (there is no market configuration), the setup script's schema range corrected to 001–010, the Known Limitations placeholder removed together with bullets the summary now covers (claim type, adjuster filter, fixed sort), and one assumption (market-scoped caseloads) marked as not built.
 - Journal: current position, the frontend row of the technology table and the multi-market line brought up to date. Section 8 rewritten as a draft: facts gathered under each topic, with judgement placeholders.
-- The ADR links in the summary point at `docs/adr/0001…0007`, which Phase 2 creates; until then they are broken links.
+- The ADR links in the summary point at `docs/adr/0001…0007`, which Phase 2 creates; until then they were broken links (fixed by Phase 2).
 - The ranking of known gaps and next steps, and the one-line reasons, are the AI's proposal for the author to confirm.
 
-**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+**What the author changed or rejected:** no change is recorded. I committed the four phases together in `ccc2d79`.
 
 **Verification:** documentation only; no build or tests were needed. A search of the README for "planned", "not built", "not started", "placeholder", "no frontend", "scaffold" and "not yet" was re-run after the edits; the remaining hits are accurate (modules marked Not built, the history tie-break fix not yet done, the `/health` failure path not yet observed).
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `ccc2d79`.
 
 ---
 
 ### 2026-12-13 — Rubric gap fixes, Phase 2: Architecture Decision Records
+
+*In one line: Seven ADRs from the recorded reasoning, with gaps marked [TO CONFIRM].*
 
 **Prompt (summary):** create `docs/adr/` with short ADRs (Context, Decision, Alternatives considered, Consequences; each under one page), numbered 0001–0007: modular monolith, Dapper, SQL Server, Angular 19, optimistic concurrency and payment idempotency, the error contract, and synchronous versus asynchronous operations. Take the reasoning from the README and the journal; do not invent rationale; mark unsourced sections "[TO CONFIRM]"; link each from the README summary.
 
@@ -1045,15 +1280,17 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - Marked **[TO CONFIRM]** where no source records the reasoning: a single unlayered project as an alternative (0001) and whether any later split is foreseen; PostgreSQL as an alternative (0003: the README gives reasons for SQL Server but never compares); any React comparison beyond the README's one-line trade-off (0004); exceptions for expected outcomes as an alternative (0006); and, in 0007, which operations would become asynchronous and the preferred mechanism. Those are inferred from the scope and the limitations (email/SMS out of scope, no repairer messaging, no virus scanning), not recorded decisions.
 - README: the summary's design decisions already linked the ADR files; added a link to the index and `docs/adr/` to the solution layout.
 
-**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+**What the author changed or rejected:** no change is recorded. I committed the four phases together in `ccc2d79`.
 
 **Verification:** documentation only. Checked that the seven file names match the links in the README summary.
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `ccc2d79`.
 
 ---
 
 ### 2026-12-13 — Rubric gap fixes, Phase 3: outstanding liability exposure
+
+*In one line: Exposure per currency: endpoint and caseload table.*
 
 **Prompt (summary):** the brief asks "What does the system need to know about outstanding liability exposure?". Add `GET /api/v1/claims/exposure-summary` with the same filters as `status-counts`, grouped by `Policy.CurrencyCode` and never adding currencies together. Per currency: `openClaimCount`, `totalEstimatedLiability` for open claims (every status except Settled and Rejected), and `approvedUnpaidAmount` (approved amount minus completed payments, for Approved, PartiallyApproved and PartiallySettled claims). One SQL query, layered like status-counts, with unit, SQL integration and API tests. Frontend: a typed DTO, a `ClaimService` method and an exposure card on the caseload with its own loading, error and empty states, refetching only when the status-counts filters change.
 
@@ -1064,7 +1301,7 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - **Docs:** README API table, an endpoint section with the demo-data response, the caseload table and design decisions, Functional Modules (now Built), the summary's ranked gaps and next steps (exposure removed from both and the remaining items renumbered), a Known Limitation (per currency only, no exchange rates, three separate requests), and a `.http` example.
 - **Decision recorded for the author:** in the demo data an UnderReview claim can carry an approved amount (seeded before the approval endpoint existed). Following the prompt's status list, it counts 0 towards approved-unpaid.
 
-**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+**What the author changed or rejected:** no change is recorded. I committed the four phases together in `ccc2d79`.
 
 **Verification:**
 
@@ -1076,11 +1313,13 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 | Frontend tests | **154 of 154 passed** (6 new: 1 service, 4 component, 1 page; existing page tests now also check the exposure is not re-requested on paging or a list retry) |
 | Real data | The setup script was run into a throwaway LocalDB database. The current API build, run against it, returned per-currency figures that matched a direct SQL read of every claim and payment (AUD 2 / 23,000 / 3,000; EUR 1 / 7,000 / 0; GBP 2 / 9,200 / 5,400; INR 1 / 160,000 / 0; SGD 2 / 14,900 / 0; USD 2 / 62,000 / 20,000). A claim-number filter narrowed it to one GBP claim, and a reversed date range returned `400`. Headless Chrome screenshots of the caseload at 1440 px and 520 px showed the card with each currency's own symbol. The API, dev server and throwaway database were then stopped and dropped. The user's `ProtectYou` database was not used. |
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `ccc2d79`.
 
 ---
 
 ### 2026-12-13 — Rubric gap fixes, Phase 4: repo hygiene and running on any machine
+
+*In one line: Template folder removed; Docker setup added but not run.*
 
 **Prompt (summary):** delete the top-level `ProtectYou/` template folder after confirming nothing references it; add `docker-compose.yml` with SQL Server 2022, the SA password in a git-ignored `.env` with a committed `.env.example`; document running the setup script against the container, the SQL-login connection string through `ConnectionStrings__DefaultConnection` (never in `appsettings*.json`), `PROTECTYOU_TEST_SQLSERVER` for the integration tests, and honestly that the image is x64-only (Rosetta on Apple Silicon); give macOS and Linux a working run path while keeping the Windows/LocalDB one; run every build and test possible.
 
@@ -1090,7 +1329,7 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 - `.env.example` with a placeholder password; `.env` was already in `.gitignore` (checked with `git check-ignore`).
 - README: a macOS/Linux block in the summary's run instructions, a new "macOS and Linux: SQL Server in Docker" setup section (compose, re-running setup, manual `sqlcmd` alternative, connection-string and test environment variables, the dev-certificate note for the `https` profile, Apple Silicon), updated prerequisites, design-decision bullet, LocalDB trade-off, solution layout and Known Limitations; the line about the template folder removed. ADR 0003's Windows-only consequence updated.
 
-**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+**What the author changed or rejected:** no change is recorded. I committed the four phases together in `ccc2d79`.
 
 **Verification:**
 
@@ -1101,55 +1340,82 @@ The first screenshot after the change showed the View column clipped at 1440 px 
 | Backend tests (LocalDB) | Application 288/288, API 52/52. Infrastructure: 235/237 on the first run, 236/237 on the second, **237/237** on the third. The failures were `Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim` (history) and `PaymentHistory_IsNewestFirst_AndCountsOnlyCompletedPayments` (payments): both order rows written in quick succession by timestamp, and when two share a timestamp the tie-break is a random ID. This is the known ordering limitation, not caused by this phase (no C# code changed). |
 | Frontend | `tsc` app and spec clean; production build clean; **154/154** tests passed |
 
-**Outcome:** pending user review (uncommitted).
+**Outcome:** Accepted; committed in `ccc2d79`.
 
 ---
 
-## 6. AI Suggestions Rejected or Modified
+### 2026-12-14 — Refactor, Step 1: ClaimsController split by resource
 
-### Microsoft.Data.SqlClient version (modified by the AI before acceptance)
+*In one line: The 14-endpoint controller split into claims, payments and documents controllers with one shared error mapping; no contract change.*
 
-- **Initial result:** `dotnet add package` without a version installed the newest release, Microsoft.Data.SqlClient **8.0.0**.
-- **Problem:** on `net8.0`, 8.0.0 pulls in .NET 10 runtime packages (e.g. System.Text.Json 10.0.15, Microsoft.Extensions.* 10.0.15), mixing runtime generations in a .NET 8 app.
-- **Change:** pinned to **7.1.2**, the newest release whose `net8.0` dependencies are all 8.x. The nuspec dependency groups for 6.1.x, 7.1.2 and 8.0.0 were compared before choosing. 7.1.2 also avoids the Azure.Identity dependency chain present in 6.1.x.
+**Prompt (summary):** split `ClaimsController` by resource to match the services: claims (list, status counts, exposure, details, status, assessment, approval, history), payments (record, list, payment status) and documents (upload, list, download). Keep every route identical, move the `ToErrorResult` / ProblemDetails mapping into one shared place, keep the upload size limits and the `Idempotency-Key` / `Idempotent-Replayed` handling exactly as they are, check Swagger and the `.http` examples. Code moves only; existing test assertions must pass unchanged. Show a plan first; do not commit.
 
-### README terminal statuses (corrected to match the standards)
+**What the AI did:**
+- Plan shown before editing: an abstract `ClaimsControllerBase : ControllerBase` holding the existing `ToErrorResult` and `ErrorProblem` (and the `"code"` extension name), and three controllers deriving from it, each with `[ApiController]` and `[Route("api/v1/claims")]`.
+- Follow-up at the author's request: `[ApiController]` moved from the three controllers onto `ClaimsControllerBase`, where it is inherited; each controller keeps its own `[Route("api/v1/claims")]`. Rebuilt and re-tested: 0 errors, Application 288/288, Infrastructure 237/237, API 52/52. The API tests include the automatic `400` responses that `[ApiController]` produces for bad input, so they show the attribute still applies.
+- The split was done with a script that cut the original file at its action boundaries, so every action (attributes, XML comments, body) moved unchanged. The script then checked that every non-blank line of the original actions appears in the new files (none missing).
+- `ClaimsController` now takes four services instead of six. `ClaimPaymentsController` holds the two idempotency header constants; `ClaimDocumentsController` holds `UploadRequestLimitBytes` with its `[RequestSizeLimit]` and `[RequestFormLimits]` attributes.
+- The only change to existing code: `ToErrorResult` became `protected` instead of `private`. One test comment in `ApplicationRegistrationTests` (not an assertion) still said "every request builds ClaimsController, which depends on all the claim services", so it was reworded.
+- README: solution layout, the API project's responsibilities, a note under the endpoint table naming the controllers, and the API conventions line about error mapping.
 
-- **Earlier content:** the first README (carried over from the original planning notes) stated "Closure and cancellation are statuses".
-- **Problem:** the standards define the full status list, which has no Closed or Cancelled status. `Rejected` and `Settled` are the terminal statuses.
-- **Change:** the README now says claims are never deleted and that `Rejected` and `Settled` are terminal. The assumption "status transitions are constrained" was also removed from the Assumptions list, because the transitions are now specified rather than inferred.
+**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
 
-### Claims Listing API plan (modified by the user before implementation)
+**Notes for review:**
+- The brief said 13 endpoints; the controller had 14 (8 + 3 + 3).
+- Swagger now groups the endpoints under three tags (`Claims`, `ClaimPayments`, `ClaimDocuments`) instead of one, because Swashbuckle tags by controller name. Routes and contracts are unchanged. A `[Tags("Claims")]` attribute would restore one group if wanted.
+- `ProtectYou.API.http` needed no change: its 14 requests (`/health` and 13 claim endpoints) use the same routes. It has no `status-counts` example; that was already the case and was not added here.
 
-The user approved the AI's plan for `GET /api/v1/claims` with mandatory adjustments, all of which were implemented:
+**Verification:**
 
-- `long` OFFSET arithmetic with an `int.MaxValue` page-number test.
-- `AdjusterId` explicitly documented as a development filter, not authorization.
-- Literal LIKE escaping verified for `%`, `_`, `[` and `\`.
-- The existing unbounded list methods left unchanged.
-- Cancellation tokens propagated end to end.
+| Check | Result |
+|---|---|
+| Baseline before the change | Build 0 errors; Application 288/288, API 52/52, Infrastructure 236/237. The failure was `Details_ReturnClaimAndRelatedData_OnlyForTheRequestedClaim`, the known history-order issue. |
+| Build after | 0 errors, 0 warnings |
+| Tests after (no assertion changed) | Application 288/288, Infrastructure 237/237, API 52/52: **577/577** |
+| Swagger | Ran the built API in Development on port 5397 and read `/swagger/v1/swagger.json`: all 14 operations listed with the same paths and methods. The process was stopped afterwards. |
 
-### Milestone 2 brief corrected by the AI's findings (2026-12-13)
-
-- The brief referred to an "existing development identity stub"; none existed. Rather than invent one silently, the AI asked; the user chose the `X-Adjuster-Id` header design. It was later changed to a configured development user with the header as a Development-only override (see the `IUserContext` entry).
-- The brief's matrix-only rule would have let status contradict the amounts in the standards; the user chose to add amount requirements.
-- The brief's request carried a `reason` with nowhere to store it; the AI added `ClaimHistory.Reason` (script 007) rather than drop it. This schema change was not asked about separately and should be reviewed.
-
-### Suggestions rejected by the user
-
-- **Throwaway integration-test database (2026-12-12):** the AI recommended that integration tests create a temporary database with minimal `Claims` and `ClaimHistory` tables, to prove commit and rollback against real SQL Server. The user chose not to touch any database. As a result, commit and rollback were verified with fake ADO.NET objects only.
-- **Running the schema scripts against `ProtectYou` (2026-12-12):** the AI proposed running the six scripts twice against the real `ProtectYou` LocalDB database and querying the catalog. The user skipped this step, so the scripts have been run only against the throwaway integration-test databases.
-- **Further runtime checks (2026-12-12):** the user skipped three proposed steps. The first was calling `/health` with the default `localhost` configuration to observe the failure response. The second was stopping the API process the AI had started. The third was upgrading the test project's packages to fix a vulnerability advisory (see section 7).
-
-### Mistakes made by the AI
-
-- **Unintended database query (2026-12-12):** when restarting the API to test `/health` against `localhost`, the AI stopped only the PowerShell wrapper of the earlier Development instance, so the `dotnet` process kept port 5299. The new instance failed to bind, and the `/health` call was answered by the Development instance. That instance ran `SELECT 1;` against LocalDB, contrary to the user's "don't touch any database" choice. The query was read-only and created or changed nothing. The AI first misread the Healthy response as a server on `localhost`, then found the cause from the startup log ("address already in use"). Lesson: confirm which process owns the port, and stop the actual `dotnet` process, before reusing a port.
-- **AutoMapper change delivered without a build (2026-12-12):** the database-models task ended without running the build or tests. Its journal entry and the README stated that `IMapper` was a singleton. When the next task ran the build, the test project did not compile (AutoMapper 15 constructor change), 9 DI tests failed (no `ILoggerFactory` in a bare `ServiceCollection`) and one test asserted the wrong `IMapper` lifetime. The commit `12e47c2` contained these problems. They were fixed in the Claims Listing API task (test code and comments only). Lesson: never describe library behaviour, such as service lifetimes, without a test run confirming it, and flag clearly when a change has not been built.
-- **`[Produces]` on the claims controller (2026-12-12):** the AI added `[Produces("application/json")]`, which overrode the `application/problem+json` content type of `400` responses. The API tests caught it and the attribute was removed.
+**Outcome:** pending user review (uncommitted). Suggested commit message: "Split ClaimsController into claims, payments and documents controllers".
 
 ---
 
-## 7. Implementation Validation and Testing
+### 2026-12-14 — Refactor, Step 2: helpers and service interfaces moved out of Application/Services
+
+*In one line: Application/Services now holds only the six service implementations; helpers and interfaces moved to named folders, no logic changed.*
+
+**Prompt (summary):** move `ActingAdjuster`, `ClaimErrors`, `ClaimHistoryEntries`, `ClaimMappings`, `ClaimStatusInvariant` and `UnitOfWorkTransactions` out of `Application/Services` into suitable folders, and the `IClaim*Service` interfaces into `Application/Interfaces/Services`; update namespaces, usings and DI; no logic changes; existing tests must pass unchanged. Then record the refactors considered and not done. Show a plan first; do not commit.
+
+**What the AI did:**
+- Plan shown before editing, then each file moved with `git mv` so its history follows it:
+  - the six `IClaim*Service` interfaces → `Interfaces/Services/` (`ProtectYou.Application.Interfaces.Services`), matching the existing `Interfaces/Repositories/`;
+  - `ClaimErrors` → `Errors/`; `ClaimMappings` → `Mappings/`;
+  - `ActingAdjuster`, `ClaimHistoryEntries`, `UnitOfWorkTransactions` → `Common/` (`ProtectYou.Application.Common`);
+  - `ClaimStatusInvariant` → `Rules/`, because it only checks the lifecycle matrix and `ClaimStatusRequirements`, which live there.
+- In each moved file only the `namespace` line changed. Elsewhere only `using` lines changed: new namespaces added, and `using ProtectYou.Application.Services;` removed from files that no longer use any service implementation (the three controllers and two test files). The DI registration lines are unchanged; `ServiceCollectionExtensions` gained one `using`.
+- One miss, caught by the build: a script added the new usings by looking for class names, so it missed `ClaimDetailsService`, which calls the `ExecuteInTransactionAsync` extension method without naming `UnitOfWorkTransactions`. The using was added. The test run that followed that failed build used the previous build's output, so it was not counted.
+- README: the Application part of the solution layout (which also gained the missing `IDocumentStorage` and `ClaimDocumentService`), the Application row of project responsibilities, and a new "Refactors considered and not done" section under Known Limitations (below).
+
+**Refactors considered and not done:**
+- **Audit columns (`CreatedBy` / `UpdatedBy`):** not added. Every claim change made through the API is already recorded in `ClaimHistory` with the acting user and a UTC timestamp; the columns would need a schema change and a backfill late in the assessment.
+- **Running the claim-detail reads in parallel:** rejected. The reads share one connection inside a SNAPSHOT transaction for a consistent view; one `SqlConnection` cannot run commands concurrently, and separate connections would lose that consistency. The better future option is one round trip with Dapper `QueryMultiple`.
+- **The history insert loop in `ClaimFinancialService`:** at most two inserts inside one transaction, so not a performance issue; a multi-row insert is a possible tidy-up.
+- **Reordering repository methods into CRUD order:** cosmetic; skipped to keep the diff focused.
+
+These were checked against the code and schema before writing: no script defines `CreatedBy` or `UpdatedBy`; `ClaimHistory.ActionTakenOn` defaults to `SYSUTCDATETIME()`; the details read runs in `ExecuteInTransactionAsync(…, IsolationLevel.Snapshot)`; the assessment builds at most two history entries.
+
+**What the author changed or rejected:** [TO BE COMPLETED BY THE AUTHOR after review]
+
+**Verification:**
+
+| Check | Result |
+|---|---|
+| Build | 0 errors. A full rebuild shows 3 warnings, all CS8765 in `tests/ProtectYou.Infrastructure.Tests/Fakes/FakeDatabase.cs`, a file this step did not touch; the same 3 appeared in the Step 1 baseline build. |
+| Tests (no assertion changed) | Application 288/288, Infrastructure 237/237, API 52/52: **577/577** |
+
+**Outcome:** pending user review (uncommitted). Suggested commit message: "Move Application helpers and service interfaces out of Services".
+
+---
+
+## Appendix B: Implementation Validation and Testing
 
 ### 2026-12-12 — Solution setup
 
@@ -1347,6 +1613,12 @@ No test failed, so no fixes were needed after the runs.
 - **181** after payment idempotency and error handling; solution total **444** (Application 230, API 33).
 - **195** after the payment status lifecycle; solution total **475** (Application 246, API 34).
 - **197** after the error-handling review and consistent claim details; solution total **480** (Application 246, API 37).
+- **201** after the status-counts endpoint; solution total **498** (Application 255, API 42).
+- **206** after the approved-amount limit; solution total **503** (Application 255, API 42).
+- **233** after document management; solution total **563** (Application 283, API 47).
+- **237** after the exposure summary; solution total **577** (Application 288, API 52). Infrastructure later showed intermittent failures in two ordering tests (history and payment history); see Phase 4.
+
+Frontend (`src/ProtectYou.Web`, Karma and Jasmine): 26 tests after the scaffold, then 50, 57, 58, 77, 103, 125, 127, 128 and 148 as features were added, and **154** after the exposure summary.
 
 Milestone 3 coverage (the requested scenarios):
 - Negative and zero amounts: validator unit tests. A zero liability is accepted; a zero approval or payment is rejected.
@@ -1464,62 +1736,4 @@ Status transitions and the approval and settlement amount requirements are cover
 
 ### Manual testing
 
-See the runtime checks in the tables above. None of the claim endpoints has been called manually by the AI against the `ProtectYou` database (the demo-data check of the setup script called the list, details and status endpoints on a throwaway copy). The list endpoint is covered by API tests against LocalDB; the details and status endpoints by the SQL Server integration tests and rule tests, with HTTP-level checks left to the user's manual testing against LocalDB.
-
----
-
-## 8. Final Reflection
-
-> **Draft for the author to complete.** The facts under each topic were gathered by the AI from this journal; the judgements are not the AI's to make. Every `[YOUR JUDGEMENT: …]` line is to be written by the author.
-
-### Where AI assistance saved time
-
-Facts from the journal:
-- Scaffolding: the four-project solution, references and packages (2026-12-12); the Angular 19 project, `ApiService`, error interceptor and models (2026-12-13).
-- Boilerplate with rules attached: repositories, query classes, Db models and AutoMapper profile; request validators; typed DTOs mirroring the backend contract.
-- Tests at volume: every allowed and disallowed status pair, payment limits and concurrency cases, SQL Server integration tests on throwaway databases, `HttpTestingController` service tests, component tests.
-- Diagnosis: the empty caseload columns traced to a stale API process (not a code defect); the intermittent history test traced to same-timestamp ordering.
-- Verification runs: headless Chrome driven against an AI-started API and a throwaway database, with screenshots, for the caseload, claim details, payments and documents.
-
-[YOUR JUDGEMENT: where the time saving was real, and where reviewing AI output cost as much as writing it]
-
-### Where AI output needed correction, and how it was caught
-
-Logged AI mistakes (section 6 and the interaction log):
-- Unintended read-only database query when an old API process still held the port (2026-12-12); caught from the startup log.
-- AutoMapper change delivered without a build, with a wrong `IMapper` lifetime stated in docs (2026-12-12); caught by the next task's build and tests.
-- `[Produces("application/json")]` overriding `application/problem+json` (2026-12-12); caught by the API tests.
-- Frontend: a template using `as` on an `@else if` (Angular NG5002), tests asserting concatenated text, a Python edit that silently failed on `€` (wrong file encoding), a timing-sensitive dialog test; caught by the test runs.
-- Layout defects (table wider than its panel, clipped View column, misaligned action cells, unstyled radio buttons); caught by the AI's own screenshots.
-- Component stylesheets over the 4 kB budget; caught by `ng build` warnings.
-- Documents: the validation error key differed (`File` vs `file`) depending on whether a file was bound; caught by the API tests.
-
-[YOUR JUDGEMENT: which of these would have reached a reviewer without tests or screenshots, and what that says about how to use the tool]
-
-### Suggestions rejected or modified
-
-From section 6 and the interaction log:
-- Rejected: a throwaway integration-test database at first (later adopted); running schema scripts against `ProtectYou`; further runtime checks and test-package upgrades (2026-12-12).
-- Rejected: a new `GET /api/v1/adjusters` endpoint and `UserService` for the caseload's adjuster filter; the filter was deferred.
-- Modified by the user: the Claims Listing API plan (long offset arithmetic, `adjusterId` documented as not authorization, LIKE escaping, cancellation tokens).
-- Changed after discussion: the identity stub from an `X-Adjuster-Id` header to a configured development user with a Development-only header override; in-memory test fakes replaced by LocalDB-backed tests.
-- Chosen by the user from AI options: amount requirements on top of the transition matrix; the status endpoint restricted to manual transitions; the approved-amount limit enforced in the API, not only the form.
-- Flagged by the AI and kept: PartiallySettled placed in the "Awaiting settlement" stage, which the requested mapping had left out.
-
-[YOUR JUDGEMENT: the reasoning behind the rejections, and whether any of them should be revisited]
-
-### Areas with the least manual verification
-
-From the journal and the README's Known Limitations:
-- Nothing has been run by the AI against the user's own `ProtectYou` database since the read-only checks; schema scripts 007–010 have not been applied to an existing database by the AI.
-- The `/health` failure response (`503`) and the deadlock classification have never been observed.
-- The 11 MB request-size refusal for uploads is not covered by a test.
-- `DevelopmentUserContext` has no tests; the claim details endpoint has no API-level test.
-- Frontend DTOs are hand-copied from the backend; nothing checks them against the API automatically.
-- There are no browser end-to-end tests; browser checks were manual, scripted runs.
-
-[YOUR JUDGEMENT: how confident you are in each area, and which you would verify first]
-
-### What would be done differently
-
-[YOUR JUDGEMENT: what you would change in the process or the design if starting again]
+See the runtime checks in the tables above and in the frontend entries. The AI made only read-only `GET` calls against my `localhost` `ProtectYou` database (list, status counts and details, during the caseload and claim details work). Every write it exercised ran against a throwaway copy of the demo data. The list endpoint is covered by API tests against LocalDB; the details and status endpoints by the SQL Server integration tests and rule tests, with HTTP-level checks left to the user's manual testing against LocalDB.

@@ -1,6 +1,6 @@
 using ProtectYou.Application.DTOs;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Interfaces.Services;
 
 /// <summary>Financial assessment and approval of a claim. The acting adjuster is the current user.</summary>
 public interface IClaimFinancialService

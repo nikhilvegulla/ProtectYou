@@ -7,9 +7,9 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using ProtectYou.Application.DTOs;
 using ProtectYou.API.Middleware;
-using ProtectYou.Application.Services;
+using ProtectYou.Application.DTOs;
+using ProtectYou.Application.Interfaces.Services;
 using ProtectYou.Infrastructure.Tests.Integration;
 
 namespace ProtectYou.API.Tests;

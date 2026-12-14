@@ -4,7 +4,7 @@ using ProtectYou.Application.Validators;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Common;
 
 /// <summary>The check every claim change makes on the current user: it must be an existing adjuster.</summary>
 internal static class ActingAdjuster

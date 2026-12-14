@@ -2,7 +2,7 @@ using System.Globalization;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Common;
 
 /// <summary>
 /// Builds audit entries in one format: statuses by name, amounts with two decimals in the invariant

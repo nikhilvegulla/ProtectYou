@@ -1,6 +1,6 @@
 using ProtectYou.Application.DTOs;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Interfaces.Services;
 
 /// <summary>Payments against a claim's approved amount, and the settlement status they drive.</summary>
 public interface IClaimPaymentService

@@ -1,6 +1,6 @@
 using ProtectYou.Application.DTOs;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Interfaces.Services;
 
 /// <summary>Documents attached to a claim: upload, list and download. Documents are never edited or deleted.</summary>
 public interface IClaimDocumentService

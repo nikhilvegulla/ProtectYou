@@ -1,6 +1,6 @@
 using ProtectYou.Application.DTOs;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Interfaces.Services;
 
 public interface IClaimDetailsService
 {

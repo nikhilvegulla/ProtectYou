@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using ProtectYou.Application.Interfaces.Services;
 using ProtectYou.Application.Services;
 using ProtectYou.Application.Validators;
 

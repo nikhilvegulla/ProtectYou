@@ -1,5 +1,6 @@
 using ProtectYou.Application.DTOs;
 using ProtectYou.Application.Interfaces.Repositories;
+using ProtectYou.Application.Interfaces.Services;
 using ProtectYou.Application.Validators;
 using ProtectYou.Core.Enums;
 

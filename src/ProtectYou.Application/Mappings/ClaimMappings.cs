@@ -1,7 +1,7 @@
 using ProtectYou.Application.DTOs;
 using ProtectYou.Core.Entities;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Mappings;
 
 /// <summary>Entity-to-DTO mappings shared by the claim services.</summary>
 internal static class ClaimMappings

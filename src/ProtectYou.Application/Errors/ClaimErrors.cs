@@ -3,7 +3,7 @@ using ProtectYou.Application.DTOs;
 using ProtectYou.Application.Rules;
 using ProtectYou.Core.Enums;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Errors;
 
 /// <summary>The not-found and conflict errors returned by the claim services.</summary>
 internal static class ClaimErrors

@@ -2,7 +2,7 @@ using System.Data;
 using ProtectYou.Application.DTOs;
 using ProtectYou.Application.Interfaces;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Common;
 
 internal static class UnitOfWorkTransactions
 {

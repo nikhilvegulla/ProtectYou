@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ProtectYou.Application.DTOs;
 using ProtectYou.Application.Interfaces;
 using ProtectYou.Application.Interfaces.Repositories;
+using ProtectYou.Application.Interfaces.Services;
 using ProtectYou.Application.Rules;
 using ProtectYou.Application.Services;
 using ProtectYou.Application.Validators;

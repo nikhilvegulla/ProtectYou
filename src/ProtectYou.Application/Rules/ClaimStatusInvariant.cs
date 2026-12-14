@@ -2,7 +2,7 @@ using ProtectYou.Application.Rules;
 using ProtectYou.Core.Entities;
 using ProtectYou.Core.Enums;
 
-namespace ProtectYou.Application.Services;
+namespace ProtectYou.Application.Rules;
 
 /// <summary>
 /// The last check before the approval and payment workflows write a status they derived: the change must be

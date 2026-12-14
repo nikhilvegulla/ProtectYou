@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using ProtectYou.Application.Extensions;
-using ProtectYou.Application.Services;
+using ProtectYou.Application.Interfaces.Services;
 using ProtectYou.Application.Validators;
 
 namespace ProtectYou.Application.Tests;
@@ -48,5 +48,5 @@ public sealed class ApplicationRegistrationTests
 
     // Resolving the services with their real dependencies (unit of work, repositories, user context)
     // is covered by ProtectYou.API.Tests, which host the real API against a LocalDB test database:
-    // every request builds ClaimsController, which depends on all the claim services.
+    // every request builds one of the claim controllers, which together depend on all the claim services.
 }
